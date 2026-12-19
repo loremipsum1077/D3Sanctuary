@@ -13,7 +13,7 @@ Initial compatibility record, to be updated from verified evidence only
 
 | Target | Build | Endpoint and session | World | First movement |
 |---|---|---|---|---|
-| Retail PC | Unselected | Unknown | Untested | Untested |
+| [Retail PC](PC-COMPATIBILITY.md) | Unconfirmed | No supported local handoff identified | Untested | Untested |
 | Synthetic peer | Contract v1 proposed | Loopback planned | Untested | Untested |
 | Dedicated probe | Console 2.7.7 | Offline | Reported pass, empty | Out of scope |
 
