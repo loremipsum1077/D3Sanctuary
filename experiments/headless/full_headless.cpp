@@ -94,3 +94,12 @@ void CGameGlobalsInit(const GameParams& params) {
     game.tGameStartParams = params;
     game.ptCGameGlobals = static_cast<CGameGlobals*>(SigmaMemoryNew(sizeof(CGameGlobals), 4, nullptr, TRUE));
 }
+
+#include "X/Client/Console/Online.h"
+namespace Console::Online {
+// The console corrected its clock online. Use the local clock.
+Blizzard::Time::Timestamp GetNetworkTimestamp() { return Blizzard::Time::GetTimestamp(); }
+// The original listener asks this for each new player. Nobody can connect yet.
+// A desktop transport has to hand over its connection objects here.
+GameNetwork::ConnectionRef GameGetServerPendingConnection() { return {}; }
+}

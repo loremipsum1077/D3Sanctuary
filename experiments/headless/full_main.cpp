@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include "BlizzardCore/Include/Blizzard/Lock.h"
 #include "X/Common/Game.h"
 #include "X/Common/Shell/CmdLine.h"
 #include "X/Server/SGame.h"
@@ -18,6 +19,7 @@ BOOL AppInitialize();
 void SNetworkStart();
 void SNetworkStop();
 BOOL SNetworkIsRunning();
+extern Blizzard::Lock::RMutex sgtServerIdleMutex;
 SGameID SGameInitializeGame(GameParams& params, const OnlineService::PlayerResolveData* player);
 
 namespace {
@@ -36,7 +38,12 @@ bool fail(const char* reason) {
     return false;
 }
 
-bool boot(int ticks) {
+uint32 server_time(SGameID game) {
+    Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+    return SGameManager::GameGet(game).tGCD.dwServerTime;
+}
+
+bool boot(uint32 ticks) {
     stage("clock");
     InitializeTimeNX64();
     stage("files");
@@ -59,16 +66,28 @@ bool boot(int ticks) {
     params.dwInitialUpdateCount = 0;
     params.dwMaxGameTime = static_cast<uint32>(-1);
     strcpy_s(params.szGameName, "Sanctuary");
-    const SGameID game = SGameInitializeGame(params, nullptr);
+    SGameID game;
+    {
+        // The application's own server thread updates games. Hold its lock, as
+        // the original start and dispose paths do.
+        Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+        game = SGameInitializeGame(params, nullptr);
+    }
     if (game == SGAMEID_INVALID) return fail("no game");
     stage("ticks");
-    for (int tick = 0; tick < ticks; ++tick) {
-        SGameManager::QueueGameFrameUpdate(1);
-        SGameManager::UpdateGames(50);
-        pause_milliseconds(17);
+    const uint32 first = server_time(game);
+    uint32 elapsed = 0;
+    for (int wait = 0; wait < 600 && elapsed < ticks; ++wait) {
+        pause_milliseconds(50);
+        elapsed = server_time(game) - first;
     }
+    std::printf("game time: first=%u advanced=%u\n", first, elapsed);
+    if (elapsed < ticks) return fail("game time did not advance");
     stage("shutdown");
-    SGameManager::DisposeGames();
+    {
+        Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+        SGameManager::DisposeGames();
+    }
     SNetworkStop();
     if (SNetworkIsRunning()) return fail("listener still running");
     return true;
