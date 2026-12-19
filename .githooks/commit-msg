@@ -11,11 +11,21 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
-email = b"lorem.ipsum1077x@gmail.com"
-identity = b"Lorem Ipsum <" + email + b"> "
+def identity_field(field):
+    pinned = subprocess.run(
+        ["git", "config", "--local", "--get", "privacy." + field],
+        stdout=subprocess.PIPE, check=False
+    )
+    if pinned.returncode == 1:
+        return git("config", "--get", "user." + field).strip()
+    pinned.check_returncode()
+    return pinned.stdout.strip()
+
+
+identity = identity_field("name") + b" <" + identity_field("email") + b"> "
 for role in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
     if not git("var", role).startswith(identity):
-        sys.exit("Unexpected Git identity. See README.md.")
+        sys.exit("Unexpected Git identity. Check your local Git configuration.")
 
 private = re.compile(
     rb"(?i)(?:[/\\](?:users|home)[/\\]|[\w.+-]+@[\w.-]+\.[a-z]{2,}|"
@@ -25,7 +35,7 @@ home = os.fsencode(Path.home().name).lower()
 
 
 def check(data):
-    if (b"\0" in data or private.search(data.replace(email, b""))
+    if (b"\0" in data or private.search(data)
             or (len(home) >= 4 and home in data.lower())):
         sys.exit("Possible personal information or binary content. Review locally.")
 
