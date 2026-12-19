@@ -98,3 +98,8 @@ Console::Online::PartyServerEndingGame
 Console::Online::PartySetGameIsPaused
 Console::Online::PartySetGameIsSoftPaused
 Console::Online::PartySetMatchmakingEnabled
+
+# No online hotfix list of disabled items and powers, and no local controller.
+Console::Online::GetGBIDBlacklistData
+Console::Online::GetSNOBlacklistData
+InputIsControllerPresent

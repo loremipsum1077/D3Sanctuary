@@ -126,6 +126,10 @@ bool boot(uint32 ticks) {
         // the original start and dispose paths do.
         Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
         game = SGameInitializeGame(params, nullptr);
+        // Scenes sleep until a player comes near. Nobody can join yet, so use
+        // the original game option that keeps them awake.
+        if (game != SGAMEID_INVALID)
+            SGameManager::GameGet(game).tGCD.tTemplate.uFlags |= 1ull << GPF_KEEP_ALL_SCENES_ACTIVE;
     }
     if (game == SGAMEID_INVALID) return fail("no game");
     stage("ticks");
