@@ -32,7 +32,7 @@ Use a separate build directory without D3_DECOMP_ROOT for the ordinary standalon
 
 The [actor and update queue integration](#actor-lifecycle-and-update-queue) also runs selected functions from larger source files.
 
-D3Sanctuary advances 120 ticks, owns the scene and moves one guest. Each step runs the recovered timer pass and queue driver. At tick 20 the first actor update publishes an integer attribute and verifies that 10 vitality at a factor of 4 contributes 40 hit points. At tick 30 a wall blocks the guest. At tick 60 encounter reset cancels a timer due at 80. An actor-owned timer fires once at 90 and the guest moves. The host marks the actor for removal at tick 119 and checks that actor and common-data handles expire at 120. The probe checks the callback count every tick and requires both handles to expire. No recovered world loader, movement engine or replication runs.
+D3Sanctuary advances 120 ticks, owns the scene and moves one guest. Each step runs the recovered timer pass and queue driver. At tick 20 the first actor update publishes an integer attribute and verifies that 10 vitality at a factor of 4 contributes 40 hit points. At tick 30 a wall blocks the guest. At tick 60 the actor has recovered from 100 to 106 of 160 hit points and from 10 to 22 mana. Encounter reset cancels a timer due at 80. An actor-owned timer fires once at 90 and the guest moves. The host marks the actor for removal at tick 119 and checks that actor and common-data handles expire at 120. The probe checks the callback count every tick and requires both handles to expire. No recovered world loader, movement engine or replication runs.
 
 The [adapter](../experiments/headless/adapter/X/Common/Player.h) limits the encounter file to two player iteration declarations. Its real encounter and timer headers still come from Decomp. The [MSVC header](../experiments/headless/msvc.hpp) supplies a host state type and drops GNU attributes for this isolated target. Do not assume compatible layouts or apply it to serialized data. The base constructor and destructor can call reset, so the harness registers its guest only while the derived encounter exists.
 
@@ -61,18 +61,26 @@ The [actor tests](../experiments/headless/actor_tests.cpp) cover generation chan
 
 The [attribute host](../experiments/headless/attribute_host.cpp) uses the sibling checkout's 1,485-entry definition table directly. Each actor owns a recovered attribute group. The host stages writes through the original setters and calls FastAttribGroupApplyDirty on the scheduled update. The normal engine getter can calculate a dirty value immediately, so the host's published reads use the cache. The integer test API reports no entry when a value returns to its default. The floating-point API falls back to the definition's default.
 
-The probe compiles eight reviewed expressions from the table. The six actor expressions calculate total strength, dexterity, intelligence, vitality, armor and the hit points contributed by vitality. The two item expressions calculate armor subtotal and total. Other expressions remain disabled. A definition's presence alone does not establish working gameplay behavior.
+The probe compiles 18 reviewed expressions from the table. Six actor expressions calculate total strength, dexterity, intelligence, vitality, armor and the hit points contributed by vitality. Five more calculate current health, the level contribution, maximum health and two stages of regeneration. Five resource expressions calculate the current value, maximum, percentage bonus, effective maximum and regeneration rate for a given pool. The two item expressions calculate armor subtotal and total. Other expressions remain disabled. A definition's presence alone does not establish working gameplay behavior.
 
 | Dependency | What runs |
 |---|---|
 | Common/Attributes/FastAttribute.cpp | Application and game initialization, base and cached values, dependency traversal, dirty and modified keys, group merging and removal, and formula compilation callbacks |
 | Common/BBE.cpp and BBEUtil.cpp | Selected tokenizer, expression compiler, evaluator and callback initialization functions. The build converts compound literals to C++20 aggregate syntax for MSVC. |
-| Common/Definitions/GameBalanceDefinition.cpp | Function lookup, operand counts, maximum and rounding down |
+| Common/Definitions/GameBalanceDefinition.cpp | Function lookup, operand counts, minimum, maximum, clamping and rounding down |
 | Sigma/DataStructures and Sigma/Math | Pooled maps and lists, chained group storage and the complete MathGeneral.cpp translation unit |
 
-The adapter supports plain, unparameterized attribute identifiers in these expressions. It provides a local function table, delegates value resolution to the recovered evaluator, and leaves network compressor registration inactive. No external formula input, arbitrary bytecode, live inventory or game assets are involved. The standalone CLI remains C++17.
+The adapter resolves ordinary names, aggregate inputs (`.Agg`), shared values (`#NONE`) and the current resource parameter. This lets two pools reference the same actor level while keeping their modifiers separate. It provides a local function table, delegates value resolution to the recovered evaluator, and leaves network compressor registration inactive. No external formula input, arbitrary bytecode, live inventory or game assets are involved. The standalone CLI remains C++17.
 
 The [attribute tests](../experiments/headless/attribute_tests.cpp) verify that shared bonuses propagate through primary stats into hit points, unchanged writes stay out of the modified list, and an armor group raises the test actor's armor from 26 to 41 before removal restores 26. They also test 1,025 groups, handle reuse and teardown across chained storage blocks.
+
+## Health and resource updates
+
+The [host](../experiments/headless/vitals.cpp) opts synthetic actors into recurring attribute updates. Each dispatch publishes dirty inputs, refreshes the actor cache and runs the recovered regeneration functions for living actors using elapsed ticks since activation or the previous update. The host publishes changes again before scheduling the next update. A missing secondary slot is skipped to avoid resolving the primary twice.
+
+The [vitals tests](../experiments/headless/vitals_tests.cpp) cover healing modifiers, suppression, frozen and zero health, reduced caps, reserved capacity, independent Hatred and Discipline, Fury decay, mana recovery outside combat and spending. In this revision the BBE compiler gives the ternary higher precedence than multiplication. The per-pool stop flag removes the flat term while percentage recovery continues. The separate actor-wide check blocks both pools during combat. These observations apply to the pinned source and fixture.
+
+The host supplies combat state and omits player services, achievements, script callbacks, buff effects, combat logging and replication. Negative health regeneration that reaches the damage path raises an unsupported-service error.
 
 ## Compile survey
 
@@ -97,4 +105,4 @@ These are first errors only. Other compiler, generated input and link requiremen
 
 ## Remaining dependencies
 
-The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next trace parameterized formula identifiers and additional balance functions. Verify each expression and its inputs before expanding the supported set. Regeneration, complete combat and attribute replication remain outside this probe.
+The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next trace damage over time and the combat services required by negative health regeneration. Verify each expression and its inputs before expanding the supported set.

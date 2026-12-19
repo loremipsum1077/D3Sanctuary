@@ -15,7 +15,7 @@ The default build stays independent. The optional [hybrid probe](HYBRID.md) comp
 
 ## Hybrid integration track
 
-The Windows probe now runs recovered encounter, timer, data array and network lifecycle code in a synthetic world. The [timer integration](HYBRID.md) uses a host allocator and a single game context. The [queue driver and actor lookups](HYBRID.md#actor-lifecycle-and-update-queue) now run against host-created actors. The [attribute engine](HYBRID.md#recovered-attributes) uses recovered pooled storage and eight reviewed actor and item formulas. Next trace parameterized identifiers and the functions needed for regeneration and combat. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior before using it in a larger simulation.
+The Windows probe now runs recovered encounter, timer, data array and network lifecycle code in a synthetic world. The [timer integration](HYBRID.md) uses a host allocator and a single game context. The [queue driver and actor lookups](HYBRID.md#actor-lifecycle-and-update-queue) now run against host-created actors. The [attribute engine](HYBRID.md#recovered-attributes) uses recovered pooled storage and 18 reviewed formulas. [Health and resource updates](HYBRID.md#health-and-resource-updates) now run on the recovered queue. Next trace damage over time, combat state and health event delivery. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior before using it in a larger simulation.
 
 ## Delivery sequence
 

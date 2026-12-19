@@ -70,7 +70,7 @@ These anchors refer to the newer hybrid checkout. The [host implementation](../e
 | Allocate | Actors/Actors.cpp:3086,3155–3159 and ../Common/ActorCommonData.cpp:508–539 | Allocate the actor and common data separately and bind the owner. The full creation path also touches performance tracking and client updates. |
 | Resolve | Actors/Actors.cpp:4890–4904 and ../Common/ActorCommonData.h:730–756 | Checked lookups validate the generation. Direct access assumes the caller already owns a live handle. |
 | Schedule | SGame.cpp:1814–1857,1909–1963,2072–2076 and Actors/Actors.cpp:3780–3821,7210–7248 | The earliest outstanding update wins. Balance attribute work over 20 buckets. Zero delay after the tick closes is deferred. |
-| Drain | SGame.cpp:2364–2509 and Actors/Actors.cpp:4007–4109 | Process flagged deletions before draining and after each update. Full attribute processing reaches regeneration, powers and damage over time. Only the scheduling path runs here. |
+| Drain | SGame.cpp:2364–2509 and Actors/Actors.cpp:4007–4109 | Process flagged deletions before draining and after each update. Full attribute processing reaches regeneration, powers and damage over time. The host dispatches selected regeneration handlers for synthetic actors. |
 | Resolve attributes | ../Common/Attributes/FastAttribute.cpp:40–56,476–509,1183–1205 | Key operations can run alone. Dirty recalculation needs pooled maps, dependencies, cached entries and attribute definitions. |
 | Retire | Actors/Actors.cpp:1387–1468,6234–6251 and ../Common/ActorCommonData.cpp:1102–1197 | Removal includes bucket accounting, timed effects, AI, movement, visibility, attribute groups and inventory. Timed effect disposal alone does not establish cancellation of arbitrary actor timers. The host cancels its own timers and queued update before releasing the ACD and actor. |
 
@@ -81,10 +81,13 @@ The [hybrid probe](HYBRID.md#recovered-attributes) now follows this path on a sc
 | Stage | Source anchors | Integration boundary |
 |---|---|---|
 | Bind storage | Common/Attributes/FastAttribute.cpp:370–405,1183–1250 and Sigma/DataStructures/ChainedDataArrayTemplated.h | Create the application dependency lists before game pools. Dispose actor groups before game pools and then dispose application state. Sigma/Math/MathGeneral.cpp supplies the block-size calculation. |
-| Compile dependencies | Common/Attributes/FastAttribute.cpp:354–368,923–1017 and Common/BBE.cpp:760–1532 | Compile reviewed expressions from FastAttributeDefs.inc and discover dependencies through the original callback. A host adapter resolves simple attribute names. |
+| Compile dependencies | Common/Attributes/FastAttribute.cpp:354–368,923–1017 and Common/BBE.cpp:760–1532 | Compile reviewed expressions from FastAttributeDefs.inc and discover dependencies through the original callback. A host adapter resolves names, aggregate references, shared values and resource parameters. |
 | Apply updates | Common/Attributes/FastAttribute.cpp:476–509,596–688,765–811 | The engine propagates dirty keys, calculates totals and records changes. Reading the cache preserves the last published tick until dispatch. |
-| Resolve a formula | Common/BBE.cpp:385–672 and Common/Attributes/FastAttribute.cpp:1143–1180 | Evaluate local arithmetic and follow references to other totals. The host exposes only maximum and floor functions from Common/Definitions/GameBalanceDefinition.cpp. |
+| Resolve a formula | Common/BBE.cpp:385–672 and Common/Attributes/FastAttribute.cpp:1143–1180 | Evaluate local arithmetic and follow references to other totals. The host exposes Min, Max, Pin and FLOOR from Common/Definitions/GameBalanceDefinition.cpp. |
 | Merge modifiers | Common/Attributes/FastAttribute.cpp:551–563,869–879,1123–1138 | A child group contributes values according to each definition's aggregation operator. Removing the child invalidates the affected parent keys. |
+| Refresh actor state | Common/ActorAttributes.cpp:31–168,403–410 | Bind the group and refresh cached health and alive state before deciding whether to regenerate. |
+| Restore health | Server/Powers/PowerAPI.cpp:636–664 and Common/ActorCommonData.cpp:3082–3243,7803–7823 | Positive rates reach Heal and SetHitPoints. Negative rates can require damage delivery, which remains unsupported. |
+| Update pools | Server/Actors/Actors.cpp:3837–3899 and Common/ActorCommonData.cpp:5641–5667,5711–5817 | Resolve each active resource, clamp to effective capacity and apply regeneration through the actor setter. The host supplies elapsed ticks and combat state. |
 
 ## Next trace and verification
 

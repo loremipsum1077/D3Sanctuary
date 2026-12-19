@@ -19,7 +19,7 @@ bool modified(AttribGroupID group, FastAttribKey key) {
 void test_formulas() {
     TimerSession sim;
     const auto id = sim.spawn();
-    const auto group = ACDGet(ActorGet(id)->idACD).group;
+    const auto group = ACDGet(ActorGet(id)->idACD).idFastAttrib;
     check(!sim.set_stat(id, ATTRIBUTE_STRENGTH_TOTAL, 999) &&
           !sim.set_stat(id, ATTRIBUTE_STRENGTH, std::numeric_limits<float>::infinity()) &&
           !sim.set_attribute(id, 1485, 0, 2) &&
@@ -55,7 +55,7 @@ void test_formulas() {
 void test_armor() {
     TimerSession sim;
     const auto id = sim.spawn();
-    const auto actor = ACDGet(ActorGet(id)->idACD).group;
+    const auto actor = ACDGet(ActorGet(id)->idACD).idFastAttrib;
     sim.set_stat(id, ATTRIBUTE_STRENGTH, 10);
     sim.set_stat(id, ATTRIBUTE_DEXTERITY, 6);
     sim.set_stat(id, ATTRIBUTE_INTELLIGENCE, 9);

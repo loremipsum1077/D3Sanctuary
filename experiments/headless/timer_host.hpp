@@ -6,6 +6,7 @@
 #include <vector>
 #include <optional>
 #include "attribute_host.hpp"
+#include "X/Common/ActorCommonDataSwig.h"
 #include "X/Server/SGameConstants.h"
 #include "queue_types.inc"
 
@@ -29,10 +30,44 @@ struct TimersGlobals;
 using ACDID = DataID;
 using ActorID = DataID;
 constexpr ACDID ACDID_INVALID = DATAID_INVALID;
+void ActorTriggerAttributeUpdate(ActorID);
 struct ActorCommonData {
     ACDID id;
     ActorID idOwner;
-    AttribGroupID group = ATTRIBGROUPID_INVALID;
+    AttribGroupID idFastAttrib = ATTRIBGROUPID_INVALID;
+    FastAttribGroup* ptFastAttribGroup = nullptr;
+    uint32 uAttributeSyncMask = 0;
+    int32 eTeamOverride{}, eTeam{}, nPetOwner{}, eHirelingClass{};
+    BOOL fIsAlive{}, fIsUntargetable{}, fIsStealthed{}, fIsNPC{}, fIsDisabled{};
+    BOOL fIsCharmed{}, fIsStunned{}, fHasAssignedHeroID{};
+    float flHitPointsCurrent{};
+    bool regenerating = false;
+    bool inCombat = true;
+    uint32 lastRegenTick = 0;
+    void SetAttributeGroup(AttribGroupID);
+    void AttributesUpdateCached();
+    float AttributesGetFloat(FastAttribKey) const;
+    int32 AttributesGetInt(FastAttribKey) const;
+    float AttributesSetFloat(FastAttribKey, float);
+    void AttributesSetInt(FastAttribKey, int32);
+    BOOL AttributesAttributeExists(FastAttribKey) const;
+    uint64 GetAssignedHeroIDLow() const { return 0; }
+    void ModifiedMark(int);
+    float GetHitPointsCurrent() const;
+    float GetHitPointsMaxTotal() const;
+    float GetHitpointPercent() const;
+    BOOL SetHitPoints(float, BOOL, BOOL);
+    void SetHitPointsMax(float);
+    void Heal(float, BOOL);
+    void HealFromResourceSpent(float, ResourceType);
+    ResourceType GetPrimaryResourceType() const;
+    ResourceType GetSecondaryResourceType() const;
+    ResourceType sResolveResourceType(Attrib, ResourceType) const;
+    float ResourceAttributeGetFloat(Attrib, ResourceType) const;
+    void ResourceAttributeSetFloat(Attrib, float, ResourceType);
+    float AddResource(ResourceType, float, BOOL);
+    bool IsInCombat() const { return inCombat; }
+    void regenerate(uint32 now);
     uint32 dwTimerCount = 0;
     bool IsItem() const { return false; }
 };
@@ -102,6 +137,11 @@ public:
     void remove_flagged();
     bool set_attribute(ActorID id, Attrib index, int parameter, int value);
     bool set_stat(ActorID id, Attrib index, float value);
+    bool start_regeneration(ActorID id, int level, float hp,
+                            ResourceType primary = RESOURCE_TYPE_INVALID,
+                            ResourceType secondary = RESOURCE_TYPE_INVALID);
+    bool set_pool(ActorID id, ResourceType type, Attrib index, float value);
+    std::optional<float> pool(ActorID id, ResourceType type, Attrib index) const;
     std::optional<float> stat(ActorID id, Attrib index) const;
     std::optional<int> attribute(ActorID id, Attrib index, int parameter) const;
     void apply_attributes(ActorID id);

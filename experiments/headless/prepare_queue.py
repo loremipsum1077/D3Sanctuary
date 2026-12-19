@@ -5,6 +5,9 @@ import sys
 
 # NSDiablo3Decomp dev ad7c5447. Normalize Git checkout line endings.
 FILES = {
+    "Common/ActorCommonData.cpp": "017d2b0b4dba501e5d91e6f8c19355b7a60aa0061b48b13dca32179c6d1d93c0",
+    "Common/ActorAttributes.cpp": "a000e78d8333a795b5bc3b05e40081ace75179deb020bb8a2a2e47c67c578bb0",
+    "Server/Powers/PowerAPI.cpp": "6243f6d4cfc2d77180e5f50a7673297b2a0a9a76e1fc856f0455ccde04d7f876",
     "Common/BBEUtil.cpp": "1919945a2f72065a2bcca835960082104d201aab78dcafcfb0d7c3bde920aa64",
     "Common/Definitions/GameBalanceDefinition.cpp": "dc343e7da8d3719588b515ad2d03ffb3bb6ecef1a6db8c9f910ddab81ebef1e4",
     "Common/BBE.cpp": "b2ffff1933529b0babc5a005d69503b1580892a3b3e97ddc91974a98122d087b",
@@ -33,8 +36,16 @@ def prepare(root, out):
     game = "Server/SGame.cpp"
     actors = "Server/Actors/Actors.cpp"
     outputs = {
+        "actor_attributes.inc": select("Common/ActorAttributes.cpp", (31, 55), (60, 79),
+                                       (102, 130), (153, 168), (403, 410)),
+        "actor_vitals.inc": select("Common/ActorCommonData.cpp", (3082, 3118), (3121, 3134),
+                                   (3139, 3202), (3213, 3217), (3223, 3243), (5641, 5667),
+                                   (5711, 5799), (5807, 5817), (7774, 7777), (7803, 7823)),
+        "regeneration.inc": select(actors, (3837, 3899))
+                            + select("Server/Powers/PowerAPI.cpp", (636, 664)),
         "formula_math.inc": select("Common/Definitions/GameBalanceDefinition.cpp",
-                                   (3832, 3834), (4061, 4063)) + select("Common/BBEUtil.cpp", (34, 42)),
+                                   (3824, 3826), (3832, 3834), (3840, 3842),
+                                   (4061, 4063)) + select("Common/BBEUtil.cpp", (34, 42)),
         "formula_lookup.inc": select("Common/Definitions/GameBalanceDefinition.cpp",
                                      (3796, 3805), (3818, 3820)),
         "formula_types.inc": select("Common/BBE.h", (10, 28)),

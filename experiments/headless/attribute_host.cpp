@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cctype>
 #include <iterator>
+#include <string>
 #include "X/Common/BBEUtil.h"
 using GameBalanceType = int32;
 #include "formula_types.inc"
@@ -20,7 +21,8 @@ static struct { FastAttribAppGlobals* ptFastAttribGlobals; } sgtAppGlobals;
 // process only. No external bytecode or expressions enter this fixture.
 #include "formula_math.inc"
 static const TFunctionEvaluateTable BBEFunctions[] = {
-    {"Max", BBEFunctionMax, 2}, {"FLOOR", BBEFunctionFloor, 1}, {"", nullptr, 0}
+    {"Max", BBEFunctionMax, 2}, {"FLOOR", BBEFunctionFloor, 1},
+    {"Min", BBEFunctionMin, 2}, {"Pin", BBEFunctionPin, 3}, {"", nullptr, 0}
 };
 static constexpr int NUM_BBEFUNCTIONS = std::size(BBEFunctions) - 1;
 #ifdef _MSC_VER
@@ -32,12 +34,23 @@ static constexpr int NUM_BBEFUNCTIONS = std::size(BBEFunctions) - 1;
 #endif
 static BOOL BBEIdentifierTranslate(const BBETranslationData&, const char* name,
                                    BOOL* constant, BOOL* wide, uint8* dest) {
-    const auto index = StringToAttrib(name);
-    if (!index || cgarAttribDefs[index].eParameterType != -1)
+    std::string token(name);
+    const bool aggregate = token.ends_with(".Agg");
+    const bool unparameterized = token.ends_with("#NONE");
+    if (aggregate) token.resize(token.size() - 4);
+    if (unparameterized) token.resize(token.size() - 5);
+    const auto index = StringToAttrib(token.c_str());
+    if (!index)
         throw std::logic_error("unsupported formula identifier");
+    const auto type = cgarAttribDefs[index].eParameterType;
+    if (type != -1 && type != 10) throw std::logic_error("unsupported parameter");
+    // The evaluator substitutes the current resource type for an unspecified
+    // parameter. #NONE addresses the shared level even from inside a pool.
+    const int parameter = type == 10 && !unparameterized ? -2 : 0xfffff;
+    const int source = aggregate ? ATTRIBVALUE_AGG : ATTRIBVALUE_TOTAL;
     *constant = FALSE;
     *wide = TRUE;
-    const IdentifierResult result{BBE_IDENTIFIER_FAST_ATTRIB, {index, 0xfffff, ATTRIBVALUE_TOTAL << 16}};
+    const IdentifierResult result{BBE_IDENTIFIER_FAST_ATTRIB, {index, parameter, source << 16}};
     std::memcpy(dest, &result, sizeof(result));
     return TRUE;
 }
@@ -47,6 +60,19 @@ namespace recovered {
 #include "formula_compile.inc"
 }
 static bool actor_formula(Attrib index) {
+    switch (index) {
+    case ATTRIBUTE_HITPOINTS_CUR:
+    case ATTRIBUTE_HITPOINTS_TOTAL_FROM_LEVEL:
+    case ATTRIBUTE_HITPOINTS_MAX_TOTAL:
+    case ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND_SUBTOTAL:
+    case ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND_TOTAL:
+    case ATTRIBUTE_RESOURCE_CUR:
+    case ATTRIBUTE_RESOURCE_MAX_TOTAL:
+    case ATTRIBUTE_RESOURCE_MAX_PERCENT_BONUS:
+    case ATTRIBUTE_RESOURCE_EFFECTIVE_MAX:
+    case ATTRIBUTE_RESOURCE_REGEN_TOTAL:
+        return true;
+    }
     return index == ATTRIBUTE_STRENGTH_TOTAL || index == ATTRIBUTE_VITALITY_TOTAL ||
            index == ATTRIBUTE_DEXTERITY_TOTAL || index == ATTRIBUTE_INTELLIGENCE_TOTAL ||
            index == ATTRIBUTE_ARMOR_TOTAL || index == ATTRIBUTE_HITPOINTS_TOTAL_FROM_VITALITY;
@@ -115,6 +141,20 @@ std::optional<int> published_integer(AttribGroupID group, FastAttribKey key) {
 
 bool writable_stat(Attrib index) {
     switch (index) {
+    case ATTRIBUTE_HITPOINTS_FACTOR_LEVEL:
+    case ATTRIBUTE_HITPOINTS_MAX:
+    case ATTRIBUTE_HITPOINTS_MAX_BONUS:
+    case ATTRIBUTE_HITPOINTS_MAX_PERCENT_BONUS:
+    case ATTRIBUTE_HITPOINTS_MAX_PERCENT_BONUS_ITEM:
+    case ATTRIBUTE_HITPOINTS_MAX_PERCENT_BONUS_MULTIPLICATIVE:
+    case ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND:
+    case ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND_BONUS:
+    case ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND_BONUS_FROM_SKILLS:
+    case ATTRIBUTE_HITPOINTS_REGEN_BONUS_PERCENT:
+    case ATTRIBUTE_HITPOINTS_REGEN_REDUCTION_PERCENT:
+    case ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND_HEALTH_GLOBE:
+    case ATTRIBUTE_BONUS_HEALING_RECEIVED_PERCENT:
+    case ATTRIBUTE_REDUCED_HEALING_RECEIVED_PERCENT:
     case ATTRIBUTE_STRENGTH:
     case ATTRIBUTE_STRENGTH_BONUS:
     case ATTRIBUTE_STRENGTH_BONUS_PERCENT:
@@ -135,8 +175,13 @@ bool writable_stat(Attrib index) {
 
 std::optional<float> published_stat(AttribGroupID group, Attrib index) {
     if (!writable_stat(index) && !actor_formula(index)) return std::nullopt;
+    if (cgarAttribDefs[index].eParameterType != -1) return std::nullopt;
+    return published_pool(group, FastAttribKey(index));
+}
+
+float published_pool(AttribGroupID group, FastAttribKey key) {
     FastAttribValue value;
-    if (sFastAttribGroupGetCacheValue(sFastAttribGroupGet(group), FastAttribKey(index), value))
+    if (sFastAttribGroupGetCacheValue(sFastAttribGroupGet(group), key, value))
         return value.flValue;
-    return cgarAttribDefs[index].tDefaultValue.flValue;
+    return cgarAttribDefs[KeyGetAttrib(key)].tDefaultValue.flValue;
 }

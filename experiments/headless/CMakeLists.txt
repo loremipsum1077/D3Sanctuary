@@ -29,6 +29,8 @@ set(queue_inputs
   "${CMAKE_CURRENT_SOURCE_DIR}/prepare_queue.py"
   "${server}/SGame.cpp" "${server}/SGame.h"
   "${server}/Actors/Actors.cpp" "${decomp_src}/X/Common/ActorCommonData.h"
+  "${server}/Powers/PowerAPI.cpp" "${decomp_src}/X/Common/ActorCommonData.cpp"
+  "${decomp_src}/X/Common/ActorAttributes.cpp"
   "${decomp_src}/X/Common/BBE.h" "${decomp_src}/X/Common/BBE.cpp"
   "${decomp_src}/X/Common/BBEUtil.cpp" "${decomp_src}/X/Common/Definitions/GameBalanceDefinition.cpp"
   "${decomp_src}/X/Common/Attributes/FastAttributeDefs.inc"
@@ -44,6 +46,7 @@ endif()
 add_library(headless_timers STATIC
   "${decomp_src}/X/Sigma/Math/MathGeneral.cpp"
   attribute_host.cpp
+  vitals.cpp
   actor_host.cpp
   timer_host.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/Timers.host.cpp"
@@ -62,6 +65,9 @@ add_executable(d3_headless_probe probe.cpp
   "${server}/Network/SNetwork.cpp")
 target_link_libraries(d3_headless_probe PRIVATE simulation headless_timers)
 if(BUILD_TESTING)
+  add_executable(vitals_tests vitals_tests.cpp)
+  target_link_libraries(vitals_tests PRIVATE headless_timers)
+  add_test(NAME recovered_vitals COMMAND vitals_tests)
   add_executable(attribute_tests attribute_tests.cpp)
   target_link_libraries(attribute_tests PRIVATE headless_timers)
   add_test(NAME recovered_attributes COMMAND attribute_tests)
@@ -72,6 +78,6 @@ if(BUILD_TESTING)
   target_link_libraries(timer_tests PRIVATE headless_timers)
   add_test(NAME recovered_timers COMMAND timer_tests)
   add_test(NAME headless_probe COMMAND d3_headless_probe)
-  set_tests_properties(headless_probe recovered_timers recovered_queue recovered_attributes
+  set_tests_properties(headless_probe recovered_timers recovered_queue recovered_attributes recovered_vitals
     PROPERTIES TIMEOUT 10)
 endif()

@@ -65,7 +65,7 @@ ActorID TimerSession::spawn() {
     auto* actor = ActorGet(id);
     actor->idACD = acds.ptACDs->ElementNew();
     ACDGet(actor->idACD).idOwner = id;
-    ACDGet(actor->idACD).group = FastAttribGroupCreate(FAT_ACTOR, -1);
+    ACDGet(actor->idACD).SetAttributeGroup(FastAttribGroupCreate(FAT_ACTOR, -1));
     UpdateFunctionInitialize(UPDATE_ACTOR_ATTRIBUTES, id, actor->tAttrUpdateData);
     return id;
 }
@@ -76,7 +76,7 @@ bool TimerSession::set_attribute(ActorID id, Attrib index, int parameter, int va
     const auto key = MakeAttribKey(index, parameter);
     if (KeyGetAttrib(key) != index || KeyGetParam(key) != parameter)
         throw std::logic_error("attribute key mismatch");
-    FastAttribSetValueInt(ACDGet(actor->idACD).group, key, value);
+    FastAttribSetValueInt(ACDGet(actor->idACD).idFastAttrib, key, value);
     ActorTriggerAttributeUpdate(id);
     return true;
 }
@@ -84,13 +84,13 @@ bool TimerSession::set_attribute(ActorID id, Attrib index, int parameter, int va
 std::optional<int> TimerSession::attribute(ActorID id, Attrib index, int parameter) const {
     auto* actor = ActorTryToGet(id);
     if (!actor || actor->retiring || !valid_integer_key(index, parameter)) return std::nullopt;
-    return published_integer(ACDGet(actor->idACD).group, MakeAttribKey(index, parameter));
+    return published_integer(ACDGet(actor->idACD).idFastAttrib, MakeAttribKey(index, parameter));
 }
 
 bool TimerSession::set_stat(ActorID id, Attrib index, float value) {
     auto* actor = ActorTryToGet(id);
     if (!actor || actor->retiring || !writable_stat(index) || !std::isfinite(value)) return false;
-    FastAttribSetValueFloat(ACDGet(actor->idACD).group, FastAttribKey(index), value);
+    FastAttribSetValueFloat(ACDGet(actor->idACD).idFastAttrib, FastAttribKey(index), value);
     ActorTriggerAttributeUpdate(id);
     return true;
 }
@@ -98,11 +98,17 @@ bool TimerSession::set_stat(ActorID id, Attrib index, float value) {
 std::optional<float> TimerSession::stat(ActorID id, Attrib index) const {
     auto* actor = ActorTryToGet(id);
     if (!actor || actor->retiring) return std::nullopt;
-    return published_stat(ACDGet(actor->idACD).group, index);
+    return published_stat(ACDGet(actor->idACD).idFastAttrib, index);
 }
 
 void TimerSession::apply_attributes(ActorID id) {
-    FastAttribGroupApplyDirty(ACDGet(ActorGet(id)->idACD).group);
+    auto& data = ACDGet(ActorGet(id)->idACD);
+    FastAttribGroupApplyDirty(data.idFastAttrib);
+    if (data.regenerating) {
+        data.regenerate(GameGetServerTime());
+        FastAttribGroupApplyDirty(data.idFastAttrib);
+        if (data.fIsAlive) ActorTriggerAttributeUpdate(id);
+    }
 }
 
 bool TimerSession::schedule(ActorID id, int delay) {
@@ -141,7 +147,7 @@ bool TimerSession::retire(ActorID id) {
 void TimerSession::remove_flagged() {
     for (auto id : retiring) {
         const auto common = ActorGet(id)->idACD;
-        FastAttribGroupDelete(ACDGet(common).group);
+        FastAttribGroupDelete(ACDGet(common).idFastAttrib);
         acds.ptACDs->ElementDeleteByID(common);
         actors.ptActors->ElementDeleteByID(id);
     }

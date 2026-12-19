@@ -73,6 +73,13 @@ int main() try {
         check(ACDGetOwner(common) == actor && timers.set_attribute(actor, 1, 0, 42), "actor spawn");
         check(timers.set_stat(actor, ATTRIBUTE_VITALITY, 10) &&
               timers.set_stat(actor, ATTRIBUTE_HITPOINTS_FACTOR_VITALITY, 4), "base stats");
+        check(timers.set_stat(actor, ATTRIBUTE_HITPOINTS_MAX, 100) &&
+              timers.set_stat(actor, ATTRIBUTE_HITPOINTS_FACTOR_LEVEL, 5) &&
+              timers.set_stat(actor, ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND, 6) &&
+              timers.set_pool(actor, RESOURCE_TYPE_MANA, ATTRIBUTE_RESOURCE_MAX, 80) &&
+              timers.set_pool(actor, RESOURCE_TYPE_MANA, ATTRIBUTE_RESOURCE_CUR, 10) &&
+              timers.set_pool(actor, RESOURCE_TYPE_MANA, ATTRIBUTE_RESOURCE_REGEN_PER_SECOND, 12) &&
+              timers.start_regeneration(actor, 5, 100, RESOURCE_TYPE_MANA), "vitals");
         RosterEntry membership(guest);
         const auto on_due = [](TimerID, DataID, void* data) {
             ++*static_cast<int*>(data);
@@ -98,6 +105,10 @@ int main() try {
             if (world.tick() == 30)
                 check(world.walk(guest.entity, 1, {1, 0}) == sanctuary::MoveResult::wall, "wall");
             if (world.tick() == 60) {
+                check(timers.stat(actor, ATTRIBUTE_HITPOINTS_MAX_TOTAL) == 160 &&
+                      timers.stat(actor, ATTRIBUTE_HITPOINTS_CUR) == 106 &&
+                      timers.pool(actor, RESOURCE_TYPE_MANA, ATTRIBUTE_RESOURCE_CUR) == 22,
+                      "one second of regeneration");
                 encounter.ResetState();
                 check(!guest.pending && !encounter.dwFlags && !encounter.nStartPromptsOut &&
                       !encounter.nDeclinedInvites && encounter.idTickTimer == TIMERID_INVALID &&
