@@ -12,6 +12,7 @@
 #include "X/Server/SWorld.h"
 #include "X/Server/SGameManager.h"
 #include "X/Common/Actors/ActorCollision.h"
+#include <algorithm>
 #include <cmath>
 #include "X/Common/TagMaps/MarkerTags.h"
 #include <limits>
@@ -36,7 +37,12 @@ BOOL DefinitionCurrentlyPreCaching() { return FALSE; }
 }
 
 const Vector3D cgwpNull(0, 0, 0);
-int32 TagMapGetInt(const CTagMap*, uint32) { unsupported(); }
+#include "X/Common/ActorCommon.h"
+#include "X/Common/TagMaps/Tags.h"
+#include "X/Common/Definitions/GameBalanceDefinition.h"
+#include "tag_hash.inc"
+BOOL TagMapCompare(const CTagMap*, const CTagMap*) { unsupported(); }
+SNO SNOFileLookupGUID(SNOGroup, LPCSTR) { unsupported(); }
 #include "placement.inc"
 
 BOOL ACDWithinDistance(const ActorCommonData&, const ActorCommonData&, float);
@@ -52,6 +58,7 @@ void ActorFlagForDeletion(ActorID) { unsupported(); }
 void SWorldRemovePlayersAndFlagForDeletion(SWorldID) { unsupported(); }
 SGameGlobals& SGameGlobalsGet() { unsupported(); }
 
+DesktopGroup* gptGroupDefGameBalance = nullptr;
 DesktopGroup* gptGroupDefActor = nullptr;
 DesktopGroup* gptGroupDefScene = nullptr;
 DesktopGroup* gptGroupDefMarkerSet = nullptr;
@@ -59,7 +66,28 @@ SWorld::SWorld() = default;
 SWorld::~SWorld() = default;
 
 namespace {
+struct TagRegistry {
+    TagMapAppGlobals globals{};
+    TagRegistry() {
+        auto install = [&](TagBases base, const AxeTagInfo* tags, int count) {
+            auto& map = globals.tTagInfoMaps[(base >> 16) - 1];
+            // Use the constructed map. Reinitializing it would orphan its buckets.
+            map.SetHashTableSize_Tracked(count * 2);
+            for (int i = 0; i < count; ++i) map.SetAt_Tracked(tags[i].dwTagId, tags + i);
+        };
+        install(TAG_ACTOR, tActorTagInfo, gnActorTagCount);
+        install(TAG_MARKER, tMarkerTagInfo, gnMarkerTagCount);
+        sgtAppGlobals.ptTagMapAppGlobals = &globals;
+    }
+    ~TagRegistry() {
+        sgtAppGlobals.ptTagMapAppGlobals = nullptr;
+        for (auto base : {TAG_ACTOR, TAG_MARKER}) globals.tTagInfoMaps[(base >> 16) - 1].Dispose();
+    }
+};
+
 struct Fixture {
+    TagRegistry tags;
+    DesktopGroup balance{load_balance};
     DesktopGroup monsters{load_actor};
     DesktopGroup scenes{load_scene}, markers{load_markers};
     GlobalSNOArray globals;
@@ -91,6 +119,10 @@ SceneCommonData* SceneCommonDataArrayIterate(SceneCommonDataIterator& it, SceneC
 namespace {
 Fixture::Fixture() : world(*SWorldGet(SGameManager::GameGet().ptSWorlds->ElementNew())) {
     globals.resize(NUM_GLOBAL_SNOS, GlobalSNOEntry(BUCKET_MAIN, SNONAME_NONE, 0));
+    globals[GLOBALSNO_GB_HANDICAP_LEVELS] = GlobalSNOEntry(BUCKET_MAIN, SNOName(GAMEBALANCE_SNO, 901), 0);
+    globals[GLOBALSNO_GB_ITEM_SALVAGE_LEVELS] = GlobalSNOEntry(BUCKET_MAIN, SNOName(GAMEBALANCE_SNO, 902), 0);
+    require(balance.insert(901, balance_bytes(901)) && balance.insert(902, salvage_bytes(902)),
+            "stage game balance");
     globals[GLOBALSNO_UBER_BOSS_WORLD_01] = GlobalSNOEntry(BUCKET_MAIN, SNOName(WORLD_SNO, 401), 0);
     globals[GLOBALSNO_UNK_689] = GlobalSNOEntry(BUCKET_MAIN, SNOName(WORLD_SNO, 402), 0);
     for (int i = 0; i < 5; ++i)
@@ -100,7 +132,7 @@ Fixture::Fixture() : world(*SWorldGet(SGameManager::GameGet().ptSWorlds->Element
     scene.idSScene = static_cast<SSceneID>(12);
     scene.snoScene = 501;
     scene.transformWorld.Set(Quaternion(Vector3D(0, 0, 0), 1), Vector3D(100, 200, 0));
-    require(monsters.insert(801, actor_bytes(801, 1, 0.5f)) &&
+    require(monsters.insert(801, actor_bytes(801, 1, 0.5f, 2, 701)) &&
             scenes.insert(501, scene_bytes(501, 601)) &&
             markers.insert(601, marker_bytes(601, 4)), "register definitions");
     circles.Initialize();
@@ -109,6 +141,7 @@ Fixture::Fixture() : world(*SWorldGet(SGameManager::GameGet().ptSWorlds->Element
     nodes.SetBlockCount_Tracked(16);
     current = this;
     sgtAppGlobals.ptGlobalSNOs = &globals;
+    gptGroupDefGameBalance = &balance;
     gptGroupDefActor = &monsters;
     gptGroupDefScene = &scenes;
     gptGroupDefMarkerSet = &markers;
@@ -123,6 +156,7 @@ Fixture::~Fixture() {
     nodes.Dispose();
     circles.Dispose();
     gptGroupDefMarkerSet = nullptr;
+    gptGroupDefGameBalance = nullptr;
     gptGroupDefActor = nullptr;
     gptGroupDefScene = nullptr;
     sgtAppGlobals.ptGlobalSNOs = nullptr;
@@ -176,13 +210,6 @@ SSceneID SceneCommonGetSceneIDFromWorldPlace(const WorldPlace& point, BOOL) {
 // The synthetic sender has one active broadcast slot.
 void AIBroadcastUpdate(Actor&);
 void AIBroadcastSetActive(Actor&, BOOL);
-SNO ActorGetInheritedTagMapValueSNO(const Actor*, uint32 tag, uint32) {
-    return tag == TAG_ACTOR_AI_BROADCAST_SNO_0 ? 701 : SNO_NONE;
-}
-float ActorGetInheritedTagMapValueFloat(const Actor*, uint32 tag, uint32) {
-    require(tag == TAG_ACTOR_AI_BROADCAST_RADIUS_0, "broadcast radius tag");
-    return 5.0f;
-}
 struct LooteeInfo;
 BOOL ConditionEvaluate(SNO condition, const Player*, ACDID, const LooteeInfo*) {
     require(condition == SNO_NONE, "unsupported condition");
@@ -196,8 +223,8 @@ void AIStateMerge(ActorID target, SNO state, uint32 lifetime, ACDID source) {
 }
 
 static void malformed_checks() {
-    auto reject = [](DefinitionBytes bytes) {
-        DesktopGroup group(load_markers);
+    auto reject = [](DefinitionBytes bytes, DefinitionLoader loader = load_markers) {
+        DesktopGroup group(loader);
         require(group.insert(601, std::move(bytes)), "stage malformed input");
         try {
             group.LockR(601, FALSE);
@@ -208,6 +235,20 @@ static void malformed_checks() {
         throw std::logic_error("accepted malformed definition");
     };
     reject({});
+    reject(marker_bytes(601, 4, -1));
+    reject(actor_bytes(601, 1, 1, -1, 701), load_actor);
+    reject(marker_bytes(601, 4), load_balance);
+    auto table = balance_bytes(601);
+    table.pop_back();
+    reject(table, load_balance);
+    --table[16]; // declared length matches, incomplete row
+    reject(table, load_balance);
+    table = balance_bytes(601);
+    std::fill_n(table.begin() + 20, 4, 0xff); // NaN health scalar
+    reject(table, load_balance);
+    table = salvage_bytes(601);
+    table[12] = 0;
+    reject(table, load_balance);
     reject(scene_bytes(601, 701));
     reject(marker_bytes(602, 4));
     reject(marker_bytes(601, -1));
@@ -277,10 +318,28 @@ static void collision_checks(const ActorCommonData& actor, const ActorCommonData
     require(query(actor.id, normal) == ACDID_INVALID, "stale sphere after move");
 }
 
+void check_salvage(SNO);
 static void placement_checks(void (*run_ticks)(ActorID)) {
     require(gnActorTagCount > 0 && gnMarkerTagCount > 0, "tag tables");
     malformed_checks();
     Fixture fixture;
+    auto& difficulty = GameGetActiveGameCommonData().nHandicapLevel;
+    difficulty = 1;
+    float magic, gold, xp;
+    GameGetPlayerHandicapValues(difficulty, magic, gold, xp);
+    require(ActorGetHandicapHealthScalar() == 2 && GameGetHandicapDamageScalar() == 1.5f &&
+            magic == 3 && gold == 4 && xp == 5 && ActorGetHandicapHealthScalar(99) == 2 &&
+            ActorGetHandicapHealthScalar(-1) == 1 && ActorGetHandicapHealthScalar(0) == 1 &&
+            fixture.balance.load_count() == 1 && !fixture.balance.evict(901), "difficulty lookup");
+    difficulty = 0;
+    auto* row = GameGetInfoForHandicapLevel(1);
+    ScopedGameBalanceDefinitionLockR salvage(GlobalSNOGet(GLOBALSNO_GB_ITEM_SALVAGE_LEVELS));
+    auto& items = salvage->tItemSalvageLevelTable;
+    require(items.serItemSalvageLevels.ElementCount(sizeof(ItemSalvageLevel)) == 1 &&
+            items.ptItemSalvageLevels[0].snoSalvageTreasureClassLegendary == 104 &&
+            GameGetInfoForHandicapLevel(1) == row && fixture.balance.load_count() == 2,
+            "salvage layout and stable difficulty cache");
+    check_salvage(903);
     auto id = fixture.world.id;
     require(WorldCommonFindBySNO(402, TRUE) == id && sub_71007d5020(id) &&
             sub_71007d5160() && !sub_71007d5020(SWORLDID_INVALID), "registered world");
@@ -360,6 +419,32 @@ static void placement_checks(void (*run_ticks)(ActorID)) {
     require(fixture.place(neighbor, target), "outside circle within bounding box");
     auto& sender = *ActorGet(static_cast<ActorID>(actor.idOwner));
     ActorAI ai{};
+    sender.snoActor = actor.snoActor;
+    sender.tMarkerOwner.snoMarkerSet = SNO_NONE;
+    auto radius = [&] {
+        return ActorGetInheritedTagMapValueFloat(&sender, TAG_ACTOR_AI_BROADCAST_RADIUS_0,
+                                                TAG_MARKER_AI_BROADCAST_RADIUS_0);
+    };
+    require(radius() == 2, "actor radius");
+    {
+        ScopedActorDefinitionLockR def(actor.snoActor);
+        require(TagMapGetTagCount(def->hTagMap) == 2, "decoded actor tags");
+        auto pos = TagMapGetStartPosition(def->hTagMap);
+        int visited = 0;
+        while (pos) {
+            auto id = TagMapGetNextTag(def->hTagMap, pos);
+            require(id == TAG_ACTOR_AI_BROADCAST_RADIUS_0 || id == TAG_ACTOR_AI_BROADCAST_SNO_0,
+                    "unknown actor tag");
+            ++visited;
+        }
+        require(visited == 2, "enumerated actor tags");
+    }
+    sender.tMarkerOwner.snoMarkerSet = 601;
+    sender.tMarkerOwner.nMarkerIndex = 9;
+    require(radius() == 2, "missing marker fallback");
+    sender.tMarkerOwner.nMarkerIndex = 0;
+    require(radius() == 5 && ActorGetInheritedTagMapValueSNO(&sender, TAG_ACTOR_AI_BROADCAST_SNO_0,
+            TAG_MARKER_AI_BROADCAST_SNO_0) == 701, "marker override and actor fallback");
     sender.ptAI = &ai;
     AIBroadcastSetActive(sender, TRUE);
     require(ai.dwStatusFlags & (1u << ACTOR_AI_BROADCAST_BIT), "activate broadcast");
@@ -408,7 +493,7 @@ void exercise_placement(void (*run_ticks)(ActorID)) {
     ActorCollisionInitializeForGame();
     placement_checks(run_ticks);
     ActorCollisionDisposeForGame();
-    require(!current && !gptGroupDefActor && !gptGroupDefScene && !gptGroupDefMarkerSet &&
+    require(!current && !gptGroupDefGameBalance && !gptGroupDefActor && !gptGroupDefScene && !gptGroupDefMarkerSet &&
             !sgtAppGlobals.ptGlobalSNOs && WorldCommonFindBySNO(402, FALSE) == SWORLDID_INVALID,
             "world teardown");
     TDataArrayDispose(worlds);

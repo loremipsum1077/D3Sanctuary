@@ -17,8 +17,9 @@ OUTPUT = HERE.parents[1] / "build" / "desktop"
 UNITS = ("SMemoryPools.cpp", "Timers.cpp", "AI/BrainTranslate.cpp", "NoSpawnTree.cpp",
          "sub_71007d4810.cpp", "sub_71007d4d20.cpp", "AI/AIBroadcast.cpp",
          "System/EncounterTypes.cpp", "Network/SNetwork.cpp")
-HOST = ("host_heap.cpp", "desktop_platform.cpp")
-SUPPORT = ("Common/Actors/ActorCollision.cpp", "Sigma/DataStructures/XSphereArray.cpp",
+HOST = ("balance_access.cpp", "tag_access.cpp", "host_heap.cpp", "desktop_platform.cpp")
+SUPPORT = ("Common/ActorCommon.cpp",
+           "Common/Actors/ActorCollision.cpp", "Sigma/DataStructures/XSphereArray.cpp",
            "Sigma/Math/Intersect.cpp",
            "Common/TagMaps/ActorTags.cpp", "Common/TagMaps/MarkerTags.cpp",
            "Common/GlobalSNO.cpp", "Sigma/Math/MathGeneral.cpp", "Sigma/Stopwatch.cpp",
@@ -92,7 +93,7 @@ def main():
         sources.extend(src / "X" / unit for unit in SUPPORT)
         sources.extend(HERE / unit for unit in HOST + ("definition_loader.cpp", "placement.cpp", "desktop_main.cpp"))
         paths = {path.stem + ".obj": path for path in sources}
-        compile_all(flags + ["/I", str(HERE), "/I", scratch] +
+        compile_all(flags + ["/DD3_OFFLINE_FIXTURE", "/I", str(HERE), "/I", scratch] +
                     desktop_flags(src, scratch, args.simde, False, offline=True),
                     paths, scratch)
         exe = Path(scratch) / "d3_desktop_headless.exe"

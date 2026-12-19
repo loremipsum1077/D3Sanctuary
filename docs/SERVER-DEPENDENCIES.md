@@ -115,11 +115,21 @@ At `ad7c5447`, the [offline executable](HYBRID.md#desktop-link-and-inventory) ex
 | World queries | GlobalSNOGet, world iteration and server world lookup | A resident SNO array and one world without physics |
 | NoSpawnTree | Scene and marker read locks, circle transforms, pool allocation and rectangle queries | Binary fixture cache, one scene iterator and exact point test |
 | Actor placement | Actor and ACD arrays, ActorLocationInit, LocationSetBounds, GetPlace and distance queries | Bounds checks and scene ID assignment |
-| AIBroadcast | Activation, recipient filtering and scheduling | Tag values and recording merge callback |
+| AIBroadcast | Activation, recipient filtering and scheduling | Binary fixture tag values and recording merge callback |
 | GameTimersUpdate | Actor lookup, owner count and callback dispatch | Session clock and callback assertions |
 
 ### Definition and collision dependencies
 
-- `Common/Definitions/Definitions.cpp` dispatches binary reads through type descriptors and a merged offset map. The fixture supplies a small schema for three groups. The recovered `sLoadSerializedTracked` in `Common/D3TypeDescriptor/D3DescribedType.cpp` calls `SNOFileLoadSerializedTracked` in `Common/SNO/SNOFiles.cpp` for separate array storage. The host reads bounded ranges from memory. General descriptor traversal, file discovery and archive access remain open.
+- `Common/Definitions/Definitions.cpp` dispatches binary reads through type descriptors and a merged offset map. The fixture supplies a private format for four groups. The recovered `sLoadSerializedTracked` in `Common/D3TypeDescriptor/D3DescribedType.cpp` calls `SNOFileLoadSerializedTracked` in `Common/SNO/SNOFiles.cpp` for separate array storage. The host reads bounded ranges from memory. The game balance fixture exercises complex fields and variable arrays. File discovery and archive access remain open.
 - `Common/ActorCommonData.cpp` calculates monster bounds from a locked actor definition. Item topology still requires inherited tag data. The host supplies initial transforms and explicitly updates the sphere after movement.
 - `Common/Actors/ActorCollision.cpp` owns per-world normal, fast-mover and item collections. `Sigma/DataStructures/XSphereArray.cpp` refreshes a dense array after changes and scans it for sphere candidates. `Sigma/Math/Intersect.cpp` performs the precise cylinder checks. The harness populates the normal collection and tests the other masks with empty collections.
+
+### Inherited tags and game balance
+
+| Consumer | Recovered code | Desktop boundary |
+|---|---|---|
+| AI broadcasts | Server actor wrappers, complete `Common/ActorCommon.cpp`, TagMap lookups and tag metadata | Pooled maps for two actor tags and one marker override. Named defaults, formula evaluation and global tag deduplication remain open. |
+| Difficulty | Game.cpp level lookup, damage and reward scalars, ActorCommon.cpp health scalar | A two-row synthetic table reached through GlobalSNO. Fast reads pin the record for the session. |
+| Salvage | Game balance ID map lookup, row address calculation and Salvage.cpp treasure class selection | The index covers two synthetic items. Missing IDs return null. The fixture supplies quality and skips affixes and crafting. Inventory eligibility and socket rules remain open. |
+
+The [binary descriptor adapter](../experiments/headless/binary_tables.hpp) supplies a small interface for the recovered binary read methods. The source selector pulls table metadata from GameBalanceDefinition.cpp and adapts one merged-offset lookup variable to the Windows map value width. Both tested tables contain flat rows. Nested allocation, merged offsets and arbitrary game definitions are unverified.

@@ -39,3 +39,4 @@ void free(void* ptr) { ::operator delete(ptr); }
 }
 
 XMemoryAllocatorInterface* AppGetCurrentMemoryInterface() { return nullptr; }
+#include "handicap.inc"

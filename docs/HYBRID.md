@@ -157,7 +157,7 @@ python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --inve
 ./build/desktop/d3_desktop_headless.exe
 ```
 
-The builder compiles nine complete, unedited server translation units plus eleven Common and Sigma units covering collision, sphere arrays, intersections, global SNOs, actor and marker tag tables, math, timing, random selection, pools and data arrays. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
+The builder compiles nine complete, unedited server translation units plus twelve Common and Sigma units covering actor inheritance, collision, sphere arrays, intersections, global SNOs, actor and marker tag tables, math, timing, random selection, pools and data arrays. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
 
 | Server unit | Behavior exercised |
 |---|---|
@@ -175,13 +175,21 @@ The [desktop host](../experiments/headless/desktop_main.cpp) supplies one thread
 
 ### Binary fixture loading and collision
 
-The [placement fixture](../experiments/headless/placement.cpp) seeds a synthetic global SNO table. Three offline group pointers route scene, marker set and actor requests to a [single-threaded cache](../experiments/headless/desktop_group.hpp). The [source selector](../experiments/headless/placement_sources.py) checks normalized file hashes before extracting reviewed methods into temporary storage. These include serialized block loading, read and release paths adapted to the cache, world lookups and actor bounds.
+The [placement fixture](../experiments/headless/placement.cpp) seeds a synthetic global SNO table. Four offline group pointers route scene, marker set, actor and game balance requests to a [single-threaded cache](../experiments/headless/desktop_group.hpp). The [source selector](../experiments/headless/placement_sources.py) checks normalized file hashes before extracting reviewed methods into temporary storage. These include serialized block loading, read and release paths adapted to the cache, world lookups and actor bounds.
 
-The [loader](../experiments/headless/definition_loader.cpp) uses a private little-endian fixture format. Its 20-byte header holds version, group, SNO, block offset and byte count. Scenes add six floats for bounds before a list of marker IDs. Marker sets contain exclusion circles. A monster supplies one height and radius pair. The recovered block loader allocates the payload and calls a bounded memory reader. The host converts values into owned records and resolves scene references before cache insertion. Retail files and generic type descriptors remain outside this path.
+The [loader](../experiments/headless/definition_loader.cpp) uses a private little-endian fixture format. Its 20-byte header holds version, group, SNO, block offset and byte count. Scenes add six floats for bounds before a list of marker IDs. Marker sets contain a broadcast radius override and exclusion circles. A monster supplies height, collision radius, broadcast radius and AI state. The recovered block loader allocates the payload and calls a bounded memory reader. The host converts values into owned records and resolves scene references before cache insertion. These bytes are generated in memory for the harness.
 
 Tests reject truncated, mismatched and malformed records, invalid circles and missing dependencies. Nested reads reuse one record. Explicit eviction refuses pinned entries and releases unlocked records for lazy reload. The two actors share one decoded definition.
 
-The host checks finite positions, world and scene bounds and exact inclusion in spawn exclusion circles. Rejected placements preserve the previous location. Recovered `LocationSetBounds` computes actor volumes. The complete ActorCollision, XSphereArray and Intersect files handle movement updates and queries. Tests cover sphere candidates outside cylinders, cylinder and line hits, masks, ignored IDs, stale positions and separate worlds. The AI broadcast reaches a living neighbor five units away and skips dead and distant recipients. Tag values and the AI merge callback remain synthetic.
+The host checks finite positions, world and scene bounds and exact inclusion in spawn exclusion circles. Rejected placements preserve the previous location. Recovered `LocationSetBounds` computes actor volumes. The complete ActorCollision, XSphereArray and Intersect files handle movement updates and queries. Tests cover sphere candidates outside cylinders, cylinder and line hits, masks, ignored IDs, stale positions and separate worlds. The AI broadcast reaches a living neighbor five units away and skips dead and distant recipients. The AI merge callback only records the recipient.
+
+### Descriptor and tag tests
+
+The [binary reader](../experiments/headless/binary_tables.hpp) runs the recovered complex and variable-array traversal against reviewed game balance field lists. The fixture validates version, ID, offset, byte count and row stride before dispatch. A truncated row, invalid offset, unsupported table and non-finite health fail before cache publication. Only difficulty and salvage tables use this path. Both have a single array of flat rows. The full descriptor runtime, retail archive access and nested allocation remain open.
+
+The complete ActorCommon.cpp resolves an actor's radius of two when its marker is absent or out of range. A valid marker overrides that radius to five and inherits the AI state from the actor. Tag reads use recovered pooled maps and the linked actor and marker metadata. The host builds these maps from fixture fields.
+
+Game balance fast locks pin rows for the session because the recovered difficulty getter returns a pointer after its scoped lock ends. Tests check health, damage, reward values and the high-level clamp. The [salvage check](../experiments/headless/balance_access.cpp) runs the recovered treasure-class routine for four qualities and verifies an item-specific override. Two synthetic item definitions supply the GBID index. Full inventory eligibility, affixes and crafting remain separate dependencies.
 
 ### Full server baseline
 
@@ -189,7 +197,7 @@ The optional diagnostic pass builds all 135 server files with the three temporar
 
 For Decomp `ad7c5447`, LINK reported **2,440 distinct unresolved symbols** across 8,317 symbol and object pairs. The builder checks the distinct count against LNK1120. The private `build/desktop/inventory.json` maps decorated names to readable signatures and referring source files. Family labels are heuristic. Keep the report local.
 
-A second diagnostic link adds the eleven supporting units, the host heap and [platform bindings](../experiments/headless/desktop_platform.cpp) with selected Common and Sigma methods. It keeps the standard headers and excludes the fixture and partial Server methods. It resolved **67** symbols and introduced **0**, leaving **2,373**. The private `build/desktop/inventory-support.json` lists the support files, resolved and introduced names and remaining references. These counts describe the full diagnostic link. The smaller executable links cleanly.
+A second diagnostic link adds the twelve supporting units, the host heap and [platform bindings](../experiments/headless/desktop_platform.cpp) with selected Common and Sigma methods. It keeps the standard headers and excludes the fixture and partial Server methods. It resolved **95** symbols and introduced **0**, leaving **2,345**. The private `build/desktop/inventory-support.json` lists the support files, resolved and introduced names and remaining references. These counts describe the full diagnostic link. The smaller executable links cleanly.
 
 | External service | Referring server objects | Current desktop coverage |
 |---|---:|---|
