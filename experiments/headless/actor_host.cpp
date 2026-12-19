@@ -1,5 +1,6 @@
 #include "timer_host.hpp"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace {
@@ -9,14 +10,6 @@ TimerSession& session() { return *SGameManager::GameGet().host; }
 } // namespace
 
 #include "queue_operations.inc"
-#include "attribute_keys.inc"
-
-namespace {
-// Only exercise parameterized integer keys. No definition table is loaded.
-bool valid_key(Attrib index, int parameter) {
-    return index >= 0 && index < 4096 && parameter >= 0 && parameter < 0xfffff;
-}
-} // namespace
 
 namespace probe_queue {
 // The selected queue driver also calls services outside this fixture.
@@ -62,6 +55,7 @@ void TimerSession::initialize_actors() {
     }
     actors.ptActors = TDataArrayCreateTracked<Actor, ActorID>("Actors", &heap, 256);
     acds.ptACDs = TDataArrayCreateTracked<ActorCommonData, ACDID>("Common", &heap, 256);
+    initialize_attributes();
 }
 
 ActorID TimerSession::spawn() {
@@ -71,36 +65,44 @@ ActorID TimerSession::spawn() {
     auto* actor = ActorGet(id);
     actor->idACD = acds.ptACDs->ElementNew();
     ACDGet(actor->idACD).idOwner = id;
+    ACDGet(actor->idACD).group = FastAttribGroupCreate(FAT_ACTOR, -1);
     UpdateFunctionInitialize(UPDATE_ACTOR_ATTRIBUTES, id, actor->tAttrUpdateData);
     return id;
 }
 
 bool TimerSession::set_attribute(ActorID id, Attrib index, int parameter, int value) {
     auto* actor = ActorTryToGet(id);
-    if (!actor || actor->retiring || !valid_key(index, parameter)) return false;
+    if (!actor || actor->retiring || !valid_integer_key(index, parameter)) return false;
     const auto key = MakeAttribKey(index, parameter);
     if (KeyGetAttrib(key) != index || KeyGetParam(key) != parameter)
         throw std::logic_error("attribute key mismatch");
-    attributes[actor->idACD].pending[key.nValue] = value;
+    FastAttribSetValueInt(ACDGet(actor->idACD).group, key, value);
     ActorTriggerAttributeUpdate(id);
     return true;
 }
 
 std::optional<int> TimerSession::attribute(ActorID id, Attrib index, int parameter) const {
     auto* actor = ActorTryToGet(id);
-    if (!actor || actor->retiring || !valid_key(index, parameter)) return std::nullopt;
-    const auto group = attributes.find(actor->idACD);
-    if (group == attributes.end()) return std::nullopt;
-    const auto& applied = group->second.applied;
-    const auto value = applied.find(MakeAttribKey(index, parameter).nValue);
-    if (value == applied.end()) return std::nullopt;
-    return value->second;
+    if (!actor || actor->retiring || !valid_integer_key(index, parameter)) return std::nullopt;
+    return published_integer(ACDGet(actor->idACD).group, MakeAttribKey(index, parameter));
+}
+
+bool TimerSession::set_stat(ActorID id, Attrib index, float value) {
+    auto* actor = ActorTryToGet(id);
+    if (!actor || actor->retiring || !writable_stat(index) || !std::isfinite(value)) return false;
+    FastAttribSetValueFloat(ACDGet(actor->idACD).group, FastAttribKey(index), value);
+    ActorTriggerAttributeUpdate(id);
+    return true;
+}
+
+std::optional<float> TimerSession::stat(ActorID id, Attrib index) const {
+    auto* actor = ActorTryToGet(id);
+    if (!actor || actor->retiring) return std::nullopt;
+    return published_stat(ACDGet(actor->idACD).group, index);
 }
 
 void TimerSession::apply_attributes(ActorID id) {
-    auto& group = attributes[ActorGet(id)->idACD];
-    for (const auto& [key, value] : group.pending) group.applied[key] = value;
-    group.pending.clear();
+    FastAttribGroupApplyDirty(ACDGet(ActorGet(id)->idACD).group);
 }
 
 bool TimerSession::schedule(ActorID id, int delay) {
@@ -139,7 +141,7 @@ bool TimerSession::retire(ActorID id) {
 void TimerSession::remove_flagged() {
     for (auto id : retiring) {
         const auto common = ActorGet(id)->idACD;
-        attributes.erase(common);
+        FastAttribGroupDelete(ACDGet(common).group);
         acds.ptACDs->ElementDeleteByID(common);
         actors.ptActors->ElementDeleteByID(id);
     }
@@ -156,6 +158,7 @@ void TimerSession::dispose_actors() {
     while (actors.ptActors->Iterate(it)) retire(it.ptElement->id);
     remove_flagged();
     for (auto& bucket : queues.tUpdateFunctionQueue) bucket.Dispose();
+    dispose_attributes();
     TDataArrayDispose(acds.ptACDs);
     TDataArrayDispose(actors.ptActors);
 }

@@ -74,6 +74,18 @@ These anchors refer to the newer hybrid checkout. The [host implementation](../e
 | Resolve attributes | ../Common/Attributes/FastAttribute.cpp:40–56,476–509,1183–1205 | Key operations can run alone. Dirty recalculation needs pooled maps, dependencies, cached entries and attribute definitions. |
 | Retire | Actors/Actors.cpp:1387–1468,6234–6251 and ../Common/ActorCommonData.cpp:1102–1197 | Removal includes bucket accounting, timed effects, AI, movement, visibility, attribute groups and inventory. Timed effect disposal alone does not establish cancellation of arbitrary actor timers. The host cancels its own timers and queued update before releasing the ACD and actor. |
 
+## Common and Sigma attribute dependencies at ad7c5447
+
+The [hybrid probe](HYBRID.md#recovered-attributes) now follows this path on a scheduled attribute update. Paths in this table start at src/X.
+
+| Stage | Source anchors | Integration boundary |
+|---|---|---|
+| Bind storage | Common/Attributes/FastAttribute.cpp:370–405,1183–1250 and Sigma/DataStructures/ChainedDataArrayTemplated.h | Create the application dependency lists before game pools. Dispose actor groups before game pools and then dispose application state. Sigma/Math/MathGeneral.cpp supplies the block-size calculation. |
+| Compile dependencies | Common/Attributes/FastAttribute.cpp:354–368,923–1017 and Common/BBE.cpp:760–1532 | Compile reviewed expressions from FastAttributeDefs.inc and discover dependencies through the original callback. A host adapter resolves simple attribute names. |
+| Apply updates | Common/Attributes/FastAttribute.cpp:476–509,596–688,765–811 | The engine propagates dirty keys, calculates totals and records changes. Reading the cache preserves the last published tick until dispatch. |
+| Resolve a formula | Common/BBE.cpp:385–672 and Common/Attributes/FastAttribute.cpp:1143–1180 | Evaluate local arithmetic and follow references to other totals. The host exposes only maximum and floor functions from Common/Definitions/GameBalanceDefinition.cpp. |
+| Merge modifiers | Common/Attributes/FastAttribute.cpp:551–563,869–879,1123–1138 | A child group contributes values according to each definition's aggregation operator. Removing the child invalidates the affected parent keys. |
+
 ## Next trace and verification
 
 Trace how accepted movement updates the player's visible state and how a rejected move is corrected. Track visibility removal separately from local entity disposal.

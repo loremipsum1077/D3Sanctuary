@@ -4,7 +4,7 @@ Tested on Windows x64 with MSVC 19.44, Debug and Release, and NSDiablo3Decomp de
 
 ## Reproduce
 
-From D3Sanctuary with the two repositories side by side, CMake, Visual Studio 2022 C++ tools and Python installed, run in PowerShell
+From D3Sanctuary with the two repositories side by side, CMake, Visual Studio 2022 C++ tools with C++20 support and Python installed, run in PowerShell
 
 ```powershell
 cmake -S . -B build-hybrid -G "Visual Studio 17 2022" -A x64 "-DD3_DECOMP_ROOT=$((Resolve-Path ../NSDiablo3Decomp).Path)"
@@ -32,7 +32,7 @@ Use a separate build directory without D3_DECOMP_ROOT for the ordinary standalon
 
 The [actor and update queue integration](#actor-lifecycle-and-update-queue) also runs selected functions from larger source files.
 
-D3Sanctuary advances 120 ticks, owns the scene and moves one guest. Each step runs the recovered timer pass and queue driver. At tick 20 the first actor update publishes a synthetic integer attribute. At tick 30 a wall blocks the guest. At tick 60 encounter reset cancels a timer due at 80. An actor-owned timer fires once at 90 and the guest moves. The host marks the actor for removal at tick 119 and checks that actor and common-data handles expire at 120. The probe checks the callback count every tick and requires both handles to expire. No recovered world loader, movement engine or replication runs.
+D3Sanctuary advances 120 ticks, owns the scene and moves one guest. Each step runs the recovered timer pass and queue driver. At tick 20 the first actor update publishes an integer attribute and verifies that 10 vitality at a factor of 4 contributes 40 hit points. At tick 30 a wall blocks the guest. At tick 60 encounter reset cancels a timer due at 80. An actor-owned timer fires once at 90 and the guest moves. The host marks the actor for removal at tick 119 and checks that actor and common-data handles expire at 120. The probe checks the callback count every tick and requires both handles to expire. No recovered world loader, movement engine or replication runs.
 
 The [adapter](../experiments/headless/adapter/X/Common/Player.h) limits the encounter file to two player iteration declarations. Its real encounter and timer headers still come from Decomp. The [MSVC header](../experiments/headless/msvc.hpp) supplies a host state type and drops GNU attributes for this isolated target. Do not assume compatible layouts or apply it to serialized data. The base constructor and destructor can call reset, so the harness registers its guest only while the derived encounter exists.
 
@@ -46,16 +46,33 @@ The [timer tests](../experiments/headless/timer_tests.cpp) exercise clear, align
 
 ## Actor lifecycle and update queue
 
-The [preparation script](../experiments/headless/prepare_queue.py) checks five source files against normalized SHA-256 digests before selecting declarations and complete functions in the private build directory. It needs Python even when hybrid tests are disabled. Use the reviewed revision above. On source drift, review the ranges and their dependencies before updating the digests. The default build skips this step.
+The [preparation script](../experiments/headless/prepare_queue.py) checks the reviewed source files and attribute definition table against normalized SHA-256 digests before selecting declarations and complete functions in the private build directory. It needs Python even when hybrid tests are disabled. Use the reviewed revision above. On source drift, review the ranges and their dependencies before updating the digests. The default build skips this step.
 
 | Source at ad7c5447 | Recovered behavior used | Host responsibility |
 |---|---|---|
 | Server/SGame.h and SGame.cpp | Update records, 128 buckets, insertion, earlier rescheduling, removal, update acknowledgement, counters and the queue processing loop | Initialize the queue and clock, close each tick, handle the attribute update kind. Logging, buffs, spawn scripts, inventory and crowd control hooks are inactive. |
 | Server/Actors/Actors.cpp | Actor lookup, selection and release of attribute buckets, triggering an attribute update | Allocate a minimal non-item actor, bind common data, cancel owned work and release records. |
 | Common/ActorCommonData.h | Checked lookup, direct lookup and owner resolution | Store reduced records in the recovered data arrays. Validate external handles before direct lookup. |
-| Common/Attributes/FastAttribute.cpp and FastAttributeStructs.h | Parameterized attribute key construction and decoding | Stage integer writes by key, coalesce duplicates and publish on dispatch. No definition tables, derived values, regeneration or network sync. |
+| Common/Attributes/FastAttribute.cpp and FastAttributeStructs.h | Attribute keys, pooled groups, dirty recalculation, aggregation and selected formulas | Bind the actor group and read the published cache between ticks. |
 
 The [actor tests](../experiments/headless/actor_tests.cpp) cover generation changes after slot reuse, separate parameter values, coalescing, invalid keys, deferred deletion, cancellation on shutdown, 100 updates in one bucket, FIFO order across tick 128 and the difference between zero delay during a timer callback and after dispatch. The host advances through every intermediate tick. Explicit delays are limited to 0 through 127. This fixture supports 256 live actors in one session and the scripted timeline stays within 32-bit server time.
+
+## Recovered attributes
+
+The [attribute host](../experiments/headless/attribute_host.cpp) uses the sibling checkout's 1,485-entry definition table directly. Each actor owns a recovered attribute group. The host stages writes through the original setters and calls FastAttribGroupApplyDirty on the scheduled update. The normal engine getter can calculate a dirty value immediately, so the host's published reads use the cache. The integer test API reports no entry when a value returns to its default. The floating-point API falls back to the definition's default.
+
+The probe compiles eight reviewed expressions from the table. The six actor expressions calculate total strength, dexterity, intelligence, vitality, armor and the hit points contributed by vitality. The two item expressions calculate armor subtotal and total. Other expressions remain disabled. A definition's presence alone does not establish working gameplay behavior.
+
+| Dependency | What runs |
+|---|---|
+| Common/Attributes/FastAttribute.cpp | Application and game initialization, base and cached values, dependency traversal, dirty and modified keys, group merging and removal, and formula compilation callbacks |
+| Common/BBE.cpp and BBEUtil.cpp | Selected tokenizer, expression compiler, evaluator and callback initialization functions. The build converts compound literals to C++20 aggregate syntax for MSVC. |
+| Common/Definitions/GameBalanceDefinition.cpp | Function lookup, operand counts, maximum and rounding down |
+| Sigma/DataStructures and Sigma/Math | Pooled maps and lists, chained group storage and the complete MathGeneral.cpp translation unit |
+
+The adapter supports plain, unparameterized attribute identifiers in these expressions. It provides a local function table, delegates value resolution to the recovered evaluator, and leaves network compressor registration inactive. No external formula input, arbitrary bytecode, live inventory or game assets are involved. The standalone CLI remains C++17.
+
+The [attribute tests](../experiments/headless/attribute_tests.cpp) verify that shared bonuses propagate through primary stats into hit points, unchanged writes stay out of the modified list, and an armor group raises the test actor's armor from 26 to 41 before removal restores 26. They also test 1,025 groups, handle reuse and teardown across chained storage blocks.
 
 ## Compile survey
 
@@ -80,4 +97,4 @@ These are first errors only. Other compiler, generated input and link requiremen
 
 ## Remaining dependencies
 
-The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next isolate attribute definitions, pooled groups and dirty dependency evaluation. The synthetic attribute map remains the test control.
+The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next trace parameterized formula identifiers and additional balance functions. Verify each expression and its inputs before expanding the supported set. Regeneration, complete combat and attribute replication remain outside this probe.

@@ -29,22 +29,29 @@ set(queue_inputs
   "${CMAKE_CURRENT_SOURCE_DIR}/prepare_queue.py"
   "${server}/SGame.cpp" "${server}/SGame.h"
   "${server}/Actors/Actors.cpp" "${decomp_src}/X/Common/ActorCommonData.h"
+  "${decomp_src}/X/Common/BBE.h" "${decomp_src}/X/Common/BBE.cpp"
+  "${decomp_src}/X/Common/BBEUtil.cpp" "${decomp_src}/X/Common/Definitions/GameBalanceDefinition.cpp"
+  "${decomp_src}/X/Common/Attributes/FastAttributeDefs.inc"
   "${decomp_src}/X/Common/Attributes/FastAttribute.cpp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${queue_inputs})
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare_queue.py"
   "${decomp_src}/X" "${CMAKE_CURRENT_BINARY_DIR}" RESULT_VARIABLE queue_result)
 if(NOT queue_result EQUAL 0)
-  message(FATAL_ERROR "Cannot prepare reviewed update queue. See docs/HYBRID.md.")
+  message(FATAL_ERROR "Cannot prepare reviewed hybrid sources. See docs/HYBRID.md.")
 endif()
 
 # Never install or link recovered objects into the standalone CLI.
 add_library(headless_timers STATIC
+  "${decomp_src}/X/Sigma/Math/MathGeneral.cpp"
+  attribute_host.cpp
   actor_host.cpp
   timer_host.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/Timers.host.cpp"
   "${decomp_src}/X/Sigma/DataStructures/DataArraysTemplated.cpp")
 target_compile_features(headless_timers PUBLIC cxx_std_17)
+target_compile_features(headless_timers PRIVATE cxx_std_20)
 target_include_directories(headless_timers PUBLIC
+  "${decomp_src}/X/Common/Attributes"
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/adapter" "${decomp_src}" "${server}" "${CMAKE_CURRENT_SOURCE_DIR}")
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
@@ -55,6 +62,9 @@ add_executable(d3_headless_probe probe.cpp
   "${server}/Network/SNetwork.cpp")
 target_link_libraries(d3_headless_probe PRIVATE simulation headless_timers)
 if(BUILD_TESTING)
+  add_executable(attribute_tests attribute_tests.cpp)
+  target_link_libraries(attribute_tests PRIVATE headless_timers)
+  add_test(NAME recovered_attributes COMMAND attribute_tests)
   add_executable(actor_tests actor_tests.cpp)
   target_link_libraries(actor_tests PRIVATE headless_timers)
   add_test(NAME recovered_queue COMMAND actor_tests)
@@ -62,5 +72,6 @@ if(BUILD_TESTING)
   target_link_libraries(timer_tests PRIVATE headless_timers)
   add_test(NAME recovered_timers COMMAND timer_tests)
   add_test(NAME headless_probe COMMAND d3_headless_probe)
-  set_tests_properties(headless_probe recovered_timers recovered_queue PROPERTIES TIMEOUT 10)
+  set_tests_properties(headless_probe recovered_timers recovered_queue recovered_attributes
+    PROPERTIES TIMEOUT 10)
 endif()

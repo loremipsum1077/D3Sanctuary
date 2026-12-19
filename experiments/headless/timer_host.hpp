@@ -1,10 +1,11 @@
 #pragma once
+#include "common_host.hpp"
 #include "X/Server/Timers.h"
 #include "X/Sigma/DataStructures/XMemoryAllocatorInterface.h"
 #include <map>
 #include <vector>
 #include <optional>
-#include "X/Common/Attributes/FastAttributeStructs.h"
+#include "attribute_host.hpp"
 #include "X/Server/SGameConstants.h"
 #include "queue_types.inc"
 
@@ -31,6 +32,7 @@ constexpr ACDID ACDID_INVALID = DATAID_INVALID;
 struct ActorCommonData {
     ACDID id;
     ActorID idOwner;
+    AttribGroupID group = ATTRIBGROUPID_INVALID;
     uint32 dwTimerCount = 0;
     bool IsItem() const { return false; }
 };
@@ -47,10 +49,6 @@ struct ActorGlobals {
     uint32 arAttributeUpdateBuckets[20]{};
 };
 struct ACDGlobals { TDataArray<ActorCommonData, ACDID>* ptACDs = nullptr; };
-struct GameCommonData {
-    uint32 dwServerTime = 0;
-    ACDGlobals* ptACDGlobals = nullptr;
-};
 struct ProbeClock {
     void Reset() {}
     float Check() const { return 0; }
@@ -73,7 +71,6 @@ struct SGameManager {
     static SGame& GameGet();
 };
 uint32 GameGetServerTime();
-GameCommonData& GameGetActiveGameCommonData();
 #include "acd_lookup.inc"
 Actor* ActorGet(ActorID);
 Actor* ActorTryToGet(ActorID);
@@ -91,10 +88,6 @@ class TimerSession {
     SGamePrivateGlobals queues{};
     std::map<ActorID, std::vector<TimerID>> owned;
     std::vector<ActorID> retiring;
-    struct AttributeGroup {
-        std::map<int32, int> pending, applied;
-    };
-    std::map<ACDID, AttributeGroup> attributes;
     void initialize_actors();
     void dispose_actors();
     void dispatch();
@@ -108,6 +101,8 @@ public:
     bool retire(ActorID id);
     void remove_flagged();
     bool set_attribute(ActorID id, Attrib index, int parameter, int value);
+    bool set_stat(ActorID id, Attrib index, float value);
+    std::optional<float> stat(ActorID id, Attrib index) const;
     std::optional<int> attribute(ActorID id, Attrib index, int parameter) const;
     void apply_attributes(ActorID id);
     bool schedule(ActorID id, int delay);

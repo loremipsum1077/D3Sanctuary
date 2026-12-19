@@ -71,6 +71,8 @@ int main() try {
         const auto actor = timers.spawn();
         const auto common = ActorGet(actor)->idACD;
         check(ACDGetOwner(common) == actor && timers.set_attribute(actor, 1, 0, 42), "actor spawn");
+        check(timers.set_stat(actor, ATTRIBUTE_VITALITY, 10) &&
+              timers.set_stat(actor, ATTRIBUTE_HITPOINTS_FACTOR_VITALITY, 4), "base stats");
         RosterEntry membership(guest);
         const auto on_due = [](TimerID, DataID, void* data) {
             ++*static_cast<int*>(data);
@@ -87,8 +89,10 @@ int main() try {
             world.step();
             timers.advance(static_cast<uint32>(world.tick()));
             check(callbacks == (world.tick() >= 90 ? 1 : 0), "dispatch");
-            if (world.tick() == 20)
+            if (world.tick() == 20) {
                 check(timers.attribute(actor, 1, 0) == 42 && timers.dispatched.size() == 1, "attributes");
+                check(timers.stat(actor, ATTRIBUTE_HITPOINTS_TOTAL_FROM_VITALITY) == 40, "vitality");
+            }
             if (world.tick() == 119)
                 check(timers.retire(actor), "retire");
             if (world.tick() == 30)

@@ -68,6 +68,7 @@ void* SigmaMemoryResize(void* p, XMemoryAllocatorInterface* owner, size_t bytes,
     return allocator(owner).MemResize(p, bytes, alignment);
 }
 void SigmaMemoryClear(void* p, size_t bytes) { std::memset(p, 0, bytes); }
+void SigmaMemoryCopy(void* dest, const void* src, size_t bytes) { std::memcpy(dest, src, bytes); }
 
 // Only the tracking label uses these services. Timer IDs are opaque to callers.
 size_t Blizzard::String::Copy(char* dest, const char* src, size_t capacity) {
@@ -89,6 +90,9 @@ SGame& SGameManager::GameGet() {
     return *current;
 }
 GameCommonData& GameGetActiveGameCommonData() { return SGameManager::GameGet().common; }
+XMemoryAllocatorInterface* AppGetCurrentMemoryInterface() {
+    return SGameManager::GameGet().ptMemoryInterface;
+}
 uint32 GameGetServerTime() { return GameGetActiveGameCommonData().dwServerTime; }
 
 TimerSession::TimerSession() {
