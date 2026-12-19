@@ -47,7 +47,56 @@ The checker looks for a Windows game executable or macOS game bundle marker, the
 
 ## Windows data inventory
 
-Run `python3 tools/data_inventory.py "$D3_INSTALL"` against the same installation. On 2026-12-19 the active manifest and local CASC configuration agreed on Windows 2.8.0.99920. The reader found 16 nonempty index files and 16 nonempty data archives. It checks product, build name and the shape of root and encoding references. It emits counts and status without recording paths or identifiers. No scene has been decoded or compared.
+Run `python3 tools/data_inventory.py "$D3_INSTALL"` against the same installation. On 2026-12-19 the active manifest and local CASC configuration agreed on Windows 2.8.0.99920. The reader found 16 nonempty index files and 16 nonempty data archives. It checks product, build name and the shape of root and encoding references. It emits counts and status without recording paths or identifiers. The comparison below goes further.
+
+## PC definitions
+
+Compared on 2026-12-19: a Windows 2.8.0.99920 installation and the console 2.7.7 data. The [reader](../tools/casc_storage.py) opens the local storage without changing it. It supports plain and zlib blocks, holds no keys and reports encrypted blocks.
+
+**Format.** All 36,994 compared PC files carry the PC version number that the recovered 2.7.7 source gives for their kind. The PC storage also includes a table of structure sizes and field offsets. Most structures match the console layout. Where they differ, PC usually stores a readable name and console stores its hash.
+
+**Missing on PC.** The client ships without the parts that only a server reads.
+
+| Data | PC client | Full count |
+|---|---|---|
+| AI behaviors, AI states | 0 | 786, 1,144 |
+| Scripts | 0 | 1,055 |
+| Treasure classes | 0 | 1,295 |
+| Conductors, timed events | 0 | 633, 72 |
+| Conversation lists, flag sets, dungeon finder | 0 | 385, 3, 5 |
+| Game balance tables | 43 | 52 |
+
+The PC files also omit the server block of all 659 worlds, all 665 level areas and the globals. Each file still records the size of that block. The world block holds the rules for building a world, so **a PC installation alone cannot create the starting world**. The console copy has all of these blocks in the files that exist on both.
+
+**Shared definitions.** Field by field, without counting float rounding:
+
+| Kind | PC files | Absent on console | No difference found | Different |
+|---|---|---|---|---|
+| Marker sets | 19,534 | 376 | 19,149 | 9 |
+| Scenes | 3,911 | 77 | 3,652 | 182 |
+| Monsters | 3,217 | 19 | 3,114 | 84 |
+| Powers | 3,237 | 18 | 11 | 3,208 |
+| Quests | 1,146 | 1 | 1,145 | 0 |
+| Conditions | 835 | 0 | 835 | 0 |
+| Level areas | 665 | 15 | 650 | 0 |
+| Worlds | 659 | 35 | 616 | 8 |
+| Game balance | 43 | 1 | 30 | 12 |
+| 12 other kinds | 3,747 | 11 | 3,731 | 5 |
+
+The PC files leave out the compiled script of 2,597 powers. Most powers also differ in their settings. Those differences have not been examined yet. The balance differences are in recipes, affixes, items and the handicap table. Packed navigation squares, marker link names, some power text and the later fields of each item were not compared. Textures, sounds and other client kinds were left out.
+
+To repeat this, write everything below `build`. The server writes the recovered layouts and the console definitions.
+
+```powershell
+python tools/compare_definitions.py list build/pc-compare --install $env:D3_INSTALL
+$env:D3_WRITE_LAYOUTS = "$PWD/build/pc-compare/layouts.tsv"
+$env:D3_EXPORT_LIST = "$PWD/build/pc-compare/list.txt"
+$env:D3_EXPORT_FOLDER = "$PWD/build/pc-compare/console"
+Push-Location build/desktop/full
+./d3_full_server.exe $env:D3_GAME_DATA
+Pop-Location
+python tools/compare_definitions.py report build/pc-compare
+```
 
 ## Private PC protobuf generation
 

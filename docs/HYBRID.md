@@ -252,7 +252,7 @@ The linker reports what is missing and [the stub generator](../experiments/headl
 |---|---:|---|
 | Forwarded | 13 | The function exists, but its declaration differs in return type or class spelling. The console ABI ignores that and the Windows one does not. The call goes to the real function. |
 | Absent | 84 | Rendering, sound, menu and console party services in a [reviewed list](../experiments/headless/server_absent.txt). The body is empty and returns zero. |
-| Stub | 255 | Logs `unimplemented: <name>` with a call stack, then aborts. |
+| Stub | 253 | Logs `unimplemented: <name>` with a call stack, then aborts. |
 | Zeroed data | 8 | Zero-initialized and listed at startup. |
 
 The link finishes with **0** unresolved symbols. The bulk inventory above had 867. Linking extra original units removed most of the difference. Set `D3_STUB_SKIP=1` to continue past stubs for a survey. A run with that setting is not a valid test result.
@@ -306,10 +306,11 @@ Scenes sleep until a player is near. The world holds no actors before the join a
 | 18 | Party lookups for the account and hero | One synthetic hero |
 | 19 | Hero held still after joining | Guest reports that loading finished |
 | 20 | Logout ignored | Guest starts the logout timer first, as the original client does |
+| 21 | A step ignored after rejoining, in one early run | Guest answers forced positions. The server waits for that answer before it accepts steps. Seen once and not reproduced, so this cause is likely but unproven. |
 
 ### Next to implement
 
-1. **PC data.** This boot reads console 2.7.7 data. Read the same definitions from a local PC installation and compare their formats.
+1. **PC data.** This boot reads console 2.7.7 data. A PC installation lacks the server's part of the data, so it cannot replace the console copy. The [comparison](PC-COMPATIBILITY.md#pc-definitions) lists what could be taken from PC.
 2. **PC messages.** The guest speaks the console encoding. The PC client uses its own message definitions and expects a retail login first. Nothing here has been tested against a PC client.
 3. **A real transport.** Replace the in-memory link with loopback TCP behind the same connection interface.
 4. **More than one player or game.** The party lookups describe one hero. `SGameManager::MAX_SGAMES` is 1 in this source, so plan for one process per game.

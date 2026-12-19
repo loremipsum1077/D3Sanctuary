@@ -25,7 +25,7 @@ public:
     // What the server told this guest, not what the host can see in memory.
     std::map<std::string, unsigned> received;
     bool setup = false, setup_done = false, quit = false;
-    unsigned first_tick = 0, desyncs = 0, actors = 0;
+    unsigned first_tick = 0, desyncs = 0, acknowledged = 0, actors = 0;
     std::string hero;
     int player = -1;
     unsigned actor = ~0u;
@@ -34,6 +34,7 @@ public:
 
 private:
     void send(int type, void* message, unsigned size);
+    template <class Value> void acknowledge(const Value& value);
     void receive(int type, const void* message);
     std::shared_ptr<GuestLink> link_;
     std::string pending_;

@@ -279,6 +279,15 @@ bool Guest::poll() {
     return true;
 }
 
+template <class Value>
+void Guest::acknowledge(const Value& value) {
+    if (!value.Exists()) return;
+    ACDTranslateAckMessage message{};
+    message.uAckValue = value.Get();
+    ++acknowledged;
+    send(CMSG_ACD_TRANSLATE_ACK, &message, sizeof message);
+}
+
 void Guest::receive(int type, const void* message) {
     const XTypeDescriptor* descriptor = nullptr;
     uint32 size = 0;
@@ -310,5 +319,9 @@ void Guest::receive(int type, const void* message) {
         break;
     }
     case SMSG_PLAYER_DESYNC_SNAP: ++desyncs; break;
+    // The server ignores steps until the client has answered a forced position.
+    case SMSG_ACD_TRANSLATE_NORMAL: acknowledge(static_cast<const ACDTranslateNormalMessage*>(message)->uAckValue); break;
+    case SMSG_ACD_TRANSLATE_SNAPPED: acknowledge(static_cast<const ACDTranslateSnappedMessage*>(message)->uAckValue); break;
+    case SMSG_ACD_TRANSLATE_SYNC: acknowledge(static_cast<const ACDTranslateSyncMessage*>(message)->uAckValue); break;
     }
 }

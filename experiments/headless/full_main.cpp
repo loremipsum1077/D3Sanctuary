@@ -17,6 +17,7 @@
 #include "X/Sigma/Sigma.h"
 #include "full_files.hpp"
 #include "full_guest.hpp"
+#include "full_layouts.hpp"
 #include "full_stubs.hpp"
 
 void CmdLineParse(LPCSTR commandLine);
@@ -163,7 +164,8 @@ bool visit(SGameID game, bool ask) {
         }, 2000);
     }
     const Standing end = standing(game);
-    std::printf("guest: moved=%d x=%.1f y=%.1f corrections=%u\n", moved, end.x, end.y, guest.desyncs);
+    std::printf("guest: moved=%d x=%.1f y=%.1f corrections=%u acknowledged=%u\n", moved, end.x, end.y, guest.desyncs,
+                guest.acknowledged);
     if (!moved) return fail("the server did not accept a movement");
     stage("guest leave");
     if (ask) guest.leave();
@@ -186,6 +188,15 @@ bool boot(uint32 ticks) {
     SigmaInit("D3Sanctuary", 0);
     stage("AppInitialize");
     if (!AppInitialize()) return fail("application initialization returned false");
+    const std::string layouts = environment("D3_WRITE_LAYOUTS");
+    if (!layouts.empty() && !write_layouts(layouts.c_str())) return fail("could not write the layouts");
+    const std::string list = environment("D3_EXPORT_LIST"), folder = environment("D3_EXPORT_FOLDER");
+    if (!list.empty() && !folder.empty()) {
+        const int written = export_definitions(list.c_str(), folder.c_str());
+        std::printf("export: files=%d\n", written);
+        std::fflush(nullptr);
+        end_process(written > 0 ? 0 : 2);
+    }
     stage("preload");
     if (!finish_preload()) return fail("definitions are still loading");
     SNOPreload::InitializeForGame();
