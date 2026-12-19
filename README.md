@@ -15,6 +15,6 @@ The walk scenario drives a simulated player around a wall and checks five reject
 
 The [management CLI](docs/MANAGEMENT.md) builds independently and runs a synthetic process for launcher development. It opens no game endpoint. D3TownPortal will live in a separate repository.
 
-The optional [hybrid headless probe](docs/HYBRID.md) runs recovered scheduling, actor lookup, attribute storage and formulas, healing and resource regeneration, encounter, timer, data array and network lifecycle code from a local NSDiablo3Decomp checkout. The default build remains independent. No target requires NSD3Recomp.
+The optional [hybrid headless probe](docs/HYBRID.md) runs recovered scheduling, actor lookup, attribute storage and formulas, healing, resource regeneration, [two-actor combat](docs/HYBRID.md#synthetic-duel), encounter, timer, data array and network lifecycle code from a local NSDiablo3Decomp checkout. The default build remains independent. No target requires NSD3Recomp.
 
 Read the [implementation plan](docs/PLAN.md) and [privacy rules](AGENTS.md). This repository contains no game files.

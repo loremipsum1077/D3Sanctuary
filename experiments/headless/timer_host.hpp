@@ -9,6 +9,8 @@
 #include "X/Common/ActorCommonDataSwig.h"
 #include "X/Server/SGameConstants.h"
 #include "queue_types.inc"
+#include "X/Sigma/DataStructures/XPooledList.h"
+#include "damage_types.inc"
 
 class HostHeap final : public XMemoryAllocatorInterface {
     struct Block { size_t size, alignment; };
@@ -67,6 +69,9 @@ struct ActorCommonData {
     void ResourceAttributeSetFloat(Attrib, float, ResourceType);
     float AddResource(ResourceType, float, BOOL);
     bool IsInCombat() const { return inCombat; }
+    BOOL IsAlive() const;
+    bool IsGizmo() const { return false; }
+    bool IsWreckableObject() const { return false; }
     void regenerate(uint32 now);
     uint32 dwTimerCount = 0;
     bool IsItem() const { return false; }
@@ -94,7 +99,9 @@ struct SGameGlobals {
     uint32 dwFlags2 = 0;
     ProbeClock tStopwatch;
 };
+struct PowerGlobals { XListMemoryPool<DamageAttribute> tDamageAttributePool; };
 struct SGame {
+    PowerGlobals* ptPowerGlobals = nullptr;
     class TimerSession* host = nullptr;
     TimersGlobals* ptTimersGlobals = nullptr;
     XMemoryAllocatorInterface* ptMemoryInterface = nullptr;
@@ -118,6 +125,7 @@ class TimerSession {
     HostHeap heap;
     SGame game;
     ActorGlobals actors;
+    PowerGlobals powers;
     ACDGlobals acds;
     SGameGlobals globals;
     SGamePrivateGlobals queues{};
@@ -133,6 +141,8 @@ public:
     TimerSession& operator=(const TimerSession&) = delete;
     void advance(uint32 tick);
     ActorID spawn();
+    // Returns actual health lost, or no value for an invalid attack.
+    std::optional<float> strike(ActorID source, ActorID target, float damage);
     bool retire(ActorID id);
     void remove_flagged();
     bool set_attribute(ActorID id, Attrib index, int parameter, int value);

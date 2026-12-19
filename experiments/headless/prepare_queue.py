@@ -5,6 +5,11 @@ import sys
 
 # NSDiablo3Decomp dev ad7c5447. Normalize Git checkout line endings.
 FILES = {
+    "Server/Powers/PowerHelper.cpp": "784985d8448481f9c5a4817606fbbc4e75cf2b1fde6ebbd8653ae88682a5bfbd",
+    "Server/Powers/Powers.cpp": "f06746bb3ed314974c4133c952a9cdc4a3f34e671d10ce6bcd8445f0b9095165",
+    "Server/ActorIsAffected.cpp": "1fc2338ed24af30977da323619a183909718ec8457c44664c9c06a40c23c186e",
+    "Common/Powers/PowersStruct.h": "73ff79fda0777ea9fe6b3101e59daa5b45c1b0d8a3fc5f07431db54d8cf7a0e1",
+    "Server/Powers/PowerAPI.h": "d0f6a36e8b8267c0f7dc8add6533fea4392a5ed0eb585f971c1083d818bb8863",
     "Common/ActorCommonData.cpp": "017d2b0b4dba501e5d91e6f8c19355b7a60aa0061b48b13dca32179c6d1d93c0",
     "Common/ActorAttributes.cpp": "a000e78d8333a795b5bc3b05e40081ace75179deb020bb8a2a2e47c67c578bb0",
     "Server/Powers/PowerAPI.cpp": "6243f6d4cfc2d77180e5f50a7673297b2a0a9a76e1fc856f0455ccde04d7f876",
@@ -35,7 +40,20 @@ def prepare(root, out):
 
     game = "Server/SGame.cpp"
     actors = "Server/Actors/Actors.cpp"
+    api = "Server/Powers/PowerAPI.cpp"
     outputs = {
+        "damage_types.inc": select("Common/Powers/PowersStruct.h", (71, 79), (97, 97)),
+        # No knockback fields, power instances, timed buffs, XP or proc callbacks.
+        # Only the host can construct payloads, always instant and POWER_NONE.
+        "damage.inc": select("Server/Powers/PowerAPI.h", (173, 192), (206, 216))
+                      + select("Server/Powers/Powers.cpp", (4434, 4440))
+                      + select("Server/Powers/PowerHelper.cpp", (488, 521), (547, 547), (550, 559))
+                      + select("Server/ActorIsAffected.cpp", (29, 45))
+                      + select(api, (232, 274), (278, 279), (303, 303), (2292, 2349)),
+        # Inside the host's PowerAPI_DoDamage wrapper, retain target checks,
+        # source fake-damage handling and pooled attribute dispatch.
+        "damage_apply.inc": select(api, (321, 321), (333, 342), (550, 560), (589, 595)),
+        "alive.inc": select("Common/ActorCommonData.cpp", (1615, 1618)),
         "actor_attributes.inc": select("Common/ActorAttributes.cpp", (31, 55), (60, 79),
                                        (102, 130), (153, 168), (403, 410)),
         "actor_vitals.inc": select("Common/ActorCommonData.cpp", (3082, 3118), (3121, 3134),

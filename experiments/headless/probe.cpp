@@ -80,6 +80,11 @@ int main() try {
               timers.set_pool(actor, RESOURCE_TYPE_MANA, ATTRIBUTE_RESOURCE_CUR, 10) &&
               timers.set_pool(actor, RESOURCE_TYPE_MANA, ATTRIBUTE_RESOURCE_REGEN_PER_SECOND, 12) &&
               timers.start_regeneration(actor, 5, 100, RESOURCE_TYPE_MANA), "vitals");
+        const auto rival = timers.spawn();
+        const auto rivalCommon = ActorGet(rival)->idACD;
+        check(timers.set_stat(rival, ATTRIBUTE_HITPOINTS_MAX, 40) &&
+              timers.set_stat(rival, ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND, 9) &&
+              timers.start_regeneration(rival, 1, 40), "rival");
         RosterEntry membership(guest);
         const auto on_due = [](TimerID, DataID, void* data) {
             ++*static_cast<int*>(data);
@@ -101,7 +106,7 @@ int main() try {
                 check(timers.stat(actor, ATTRIBUTE_HITPOINTS_TOTAL_FROM_VITALITY) == 40, "vitality");
             }
             if (world.tick() == 119)
-                check(timers.retire(actor), "retire");
+                check(timers.retire(actor) && timers.retire(rival), "retire");
             if (world.tick() == 30)
                 check(world.walk(guest.entity, 1, {1, 0}) == sanctuary::MoveResult::wall, "wall");
             if (world.tick() == 60) {
@@ -109,16 +114,27 @@ int main() try {
                       timers.stat(actor, ATTRIBUTE_HITPOINTS_CUR) == 106 &&
                       timers.pool(actor, RESOURCE_TYPE_MANA, ATTRIBUTE_RESOURCE_CUR) == 22,
                       "one second of regeneration");
+                check(timers.strike(actor, rival, 20) == 20 &&
+                      timers.strike(rival, actor, 100) == 100, "exchange");
                 encounter.ResetState();
                 check(!guest.pending && !encounter.dwFlags && !encounter.nStartPromptsOut &&
                       !encounter.nDeclinedInvites && encounter.idTickTimer == TIMERID_INVALID &&
                       encounter.snoLastWaypointLevelArea == -1 && !TimerExists(cancelled), "reset");
             }
-            if (world.tick() == 90)
+            if (world.tick() == 90) {
                 check(world.walk(guest.entity, 2, {0, 1}) == sanctuary::MoveResult::moved, "walk");
+                check(timers.stat(actor, ATTRIBUTE_HITPOINTS_CUR) == 8 &&
+                      timers.stat(rival, ATTRIBUTE_HITPOINTS_CUR) == 26, "combat recovery");
+                check(timers.strike(actor, rival, 30) == 26 && !ACDGet(rivalCommon).IsAlive(),
+                      "lethal hit");
+                check(timers.set_stat(actor, ATTRIBUTE_HITPOINTS_REGEN_PER_SECOND, -24),
+                      "ongoing damage");
+            }
+            if (world.tick() == 100)
+                check(!ACDGet(common).IsAlive() && !ACDGet(rivalCommon).IsAlive(), "both dead");
         }
         check(!TimerExists(due) && !ActorTryToGet(actor) && !ACDTryToGet(common) &&
-              world.despawn(guest.entity), "leave");
+              !ActorTryToGet(rival) && !ACDTryToGet(rivalCommon) && world.despawn(guest.entity), "leave");
     }
     SNetworkStop();
     SNetworkStop();
@@ -126,7 +142,7 @@ int main() try {
     check(world.tick() == 120 && !world.running() && !SNetworkIsRunning() &&
           stops == 1 && callbacks == 1, "shutdown");
     std::cout << "headless: passed ticks=" << world.tick()
-              << " callbacks=" << callbacks << " cancelled=1 actor=retired listener=in-memory\n";
+              << " callbacks=" << callbacks << " cancelled=1 deaths=2 actors=retired listener=in-memory\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << "headless: failed " << error.what() << '\n';

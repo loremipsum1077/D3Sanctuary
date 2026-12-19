@@ -30,6 +30,9 @@ set(queue_inputs
   "${server}/SGame.cpp" "${server}/SGame.h"
   "${server}/Actors/Actors.cpp" "${decomp_src}/X/Common/ActorCommonData.h"
   "${server}/Powers/PowerAPI.cpp" "${decomp_src}/X/Common/ActorCommonData.cpp"
+  "${server}/Powers/PowerAPI.h" "${server}/Powers/PowerHelper.cpp"
+  "${server}/Powers/Powers.cpp" "${server}/ActorIsAffected.cpp"
+  "${decomp_src}/X/Common/Powers/PowersStruct.h"
   "${decomp_src}/X/Common/ActorAttributes.cpp"
   "${decomp_src}/X/Common/BBE.h" "${decomp_src}/X/Common/BBE.cpp"
   "${decomp_src}/X/Common/BBEUtil.cpp" "${decomp_src}/X/Common/Definitions/GameBalanceDefinition.cpp"
@@ -65,6 +68,10 @@ add_executable(d3_headless_probe probe.cpp
   "${server}/Network/SNetwork.cpp")
 target_link_libraries(d3_headless_probe PRIVATE simulation headless_timers)
 if(BUILD_TESTING)
+  add_executable(combat_tests combat_tests.cpp)
+  target_link_libraries(combat_tests PRIVATE headless_timers)
+  add_test(NAME recovered_combat COMMAND combat_tests)
+  set_tests_properties(recovered_combat PROPERTIES TIMEOUT 10)
   add_executable(vitals_tests vitals_tests.cpp)
   target_link_libraries(vitals_tests PRIVATE headless_timers)
   add_test(NAME recovered_vitals COMMAND vitals_tests)

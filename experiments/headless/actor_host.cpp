@@ -43,6 +43,10 @@ void sServerProcessUpdate(UpdateFunctionItem& item) {
 
 void TimerSession::initialize_actors() {
     game.host = this;
+    game.ptPowerGlobals = &powers;
+    powers.tDamageAttributePool.Initialize();
+    powers.tDamageAttributePool.SetMemoryInterface(&heap);
+    powers.tDamageAttributePool.SetBlockCount_Tracked(32);
     game.ptSGameGlobals = &globals;
     game.ptActorGlobals = &actors;
     game.common.ptACDGlobals = &acds;
@@ -165,6 +169,7 @@ void TimerSession::dispose_actors() {
     remove_flagged();
     for (auto& bucket : queues.tUpdateFunctionQueue) bucket.Dispose();
     dispose_attributes();
+    powers.tDamageAttributePool.Dispose();
     TDataArrayDispose(acds.ptACDs);
     TDataArrayDispose(actors.ptActors);
 }

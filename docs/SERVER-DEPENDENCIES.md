@@ -86,8 +86,11 @@ The [hybrid probe](HYBRID.md#recovered-attributes) now follows this path on a sc
 | Resolve a formula | Common/BBE.cpp:385–672 and Common/Attributes/FastAttribute.cpp:1143–1180 | Evaluate local arithmetic and follow references to other totals. The host exposes Min, Max, Pin and FLOOR from Common/Definitions/GameBalanceDefinition.cpp. |
 | Merge modifiers | Common/Attributes/FastAttribute.cpp:551–563,869–879,1123–1138 | A child group contributes values according to each definition's aggregation operator. Removing the child invalidates the affected parent keys. |
 | Refresh actor state | Common/ActorAttributes.cpp:31–168,403–410 | Bind the group and refresh cached health and alive state before deciding whether to regenerate. |
-| Restore health | Server/Powers/PowerAPI.cpp:636–664 and Common/ActorCommonData.cpp:3082–3243,7803–7823 | Positive rates reach Heal and SetHitPoints. Negative rates can require damage delivery, which remains unsupported. |
+| Restore health | Server/Powers/PowerAPI.cpp:636–664 and Common/ActorCommonData.cpp:3082–3243,7803–7823 | Positive rates reach Heal and SetHitPoints. Negative rates use the immediate damage list with the damage-over-time delivery flag. |
 | Update pools | Server/Actors/Actors.cpp:3837–3899 and Common/ActorCommonData.cpp:5641–5667,5711–5817 | Resolve each active resource, clamp to effective capacity and apply regeneration through the actor setter. The host supplies elapsed ticks and combat state. |
+| Build damage | Common/Powers/PowersStruct.h:71–79, Server/Powers/Powers.cpp:4434–4440 and PowerHelper.cpp:488–559 under Server/Powers | Bind a per-session Sigma pool. Select the no-power initialization branch and append a single health delta. |
+| Check and reduce | Server/ActorIsAffected.cpp:29–45 and Server/Powers/PowerAPI.cpp:2292–2349 | Synthetic non-gizmos use the original target gates. Physical hits use channel zero and the recovered 30-tick recharge. |
+| Apply and refresh | Server/Powers/PowerAPI.cpp:232–303,314–595 and Common/ActorAttributes.cpp:31–55 | Select immediate application, game-over and eligibility checks, fake-damage filtering and list traversal. Refresh cached life state after SetHitPoints. The host handles removal separately. |
 
 ## Next trace and verification
 

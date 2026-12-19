@@ -1,6 +1,7 @@
 #include "timer_host.hpp"
 #include "X/Common/Player.h"
 #include "X/Common/GameConstants.h"
+#include "X/Common/Powers/PowerAPISwig.h"
 #include <cfloat>
 #include <cmath>
 #include <stdexcept>
@@ -31,12 +32,49 @@ struct EvaluationData {
 }
 uint32 sub_71007b5e70() { unsupported(); }
 SGameGlobals& SGameGlobalsGet() { return *SGameManager::GameGet().ptSGameGlobals; }
-enum { PDM_DOT };
-struct PowerAPIDamage { int eDeliveryMechanism; };
-void PowerHelper_DamageInit(PowerAPIDamage&, int, ACDID) { unsupported(); }
-void PowerHelper_DamageAdd(PowerAPIDamage&, Attrib, float, int) { unsupported(); }
-void PowerAPI_DoDamage(PowerAPIDamage&, BOOL, float*) { unsupported(); }
+constexpr PowerID POWER_NONE = -1;
+using SNO = int32;
+constexpr SNO SNO_NONE = -1;
+using HitSoundType = int32;
+using DeathReplacementType = int32;
+#include "damage.inc"
+
+void PowerAPI_DoDamage(PowerAPIDamage& tDamage, BOOL fForceAllowDamage, float*) {
+    // The recovered XPooledList destructor returns nodes even on early exits.
+    if (tDamage.idPower != POWER_NONE || tDamage.listDamage.Count() != 1) unsupported();
+    const auto& hit = tDamage.listDamage.GetHead();
+    if (hit.nDuration || KeyGetAttrib(hit.tKey) != ATTRIBUTE_HITPOINTS_CUR ||
+        !std::isfinite(hit.flValue) || hit.flValue >= 0) unsupported();
+#include "damage_apply.inc"
+    FastAttribGroupApplyDirty(tACDTarget.idFastAttrib);
+    tACDTarget.AttributesUpdateCached();
+}
 } // namespace
+
+#include "alive.inc"
+
+std::optional<float> TimerSession::strike(ActorID source, ActorID target, float damage) {
+    if (source == target || !std::isfinite(damage) || damage <= 0) return std::nullopt;
+    auto* attacker = ActorTryToGet(source);
+    auto* victim = ActorTryToGet(target);
+    if (!attacker || !victim || attacker->retiring || victim->retiring) return std::nullopt;
+    auto& data = ACDGet(victim->idACD);
+    if (!ACDGet(attacker->idACD).IsAlive() || !data.IsAlive()) return std::nullopt;
+    if (!PowerACDCanTakeDamage(data)) return 0.0f;
+    // Synthetic melee hits use the physical channel. Regeneration damage
+    // enters DoDamage directly and skips this attack-payload step.
+    float channels[7] = {damage};
+    sApplyDamageReduction(data, channels, SNO_NONE);
+    if (channels[0] <= 0) return 0.0f;
+    const float before = data.GetHitPointsCurrent();
+    PowerAPIDamage payload;
+    PowerHelper_DamageInit(payload, POWER_NONE, data.id);
+    payload.idACDMainActor = payload.idACDSource = attacker->idACD;
+    payload.eDeliveryMechanism = PDM_MELEE;
+    PowerHelper_DamageAdd(payload, ATTRIBUTE_HITPOINTS_CUR, -channels[0], 0);
+    PowerAPI_DoDamage(payload, FALSE, nullptr);
+    return before - data.GetHitPointsCurrent();
+}
 
 void ActorCommonData::ModifiedMark(int) { unsupported(); }
 #include "actor_attributes.inc"

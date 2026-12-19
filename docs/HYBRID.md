@@ -16,7 +16,7 @@ ctest --test-dir build-hybrid -C Release --output-on-failure
 Expected output
 
 ```text
-headless: passed ticks=120 callbacks=1 cancelled=1 actor=retired listener=in-memory
+headless: passed ticks=120 callbacks=1 cancelled=1 deaths=2 actors=retired listener=in-memory
 ```
 
 Use a separate build directory without D3_DECOMP_ROOT for the ordinary standalone CLI. CMake caches the path in the hybrid build.
@@ -32,7 +32,7 @@ Use a separate build directory without D3_DECOMP_ROOT for the ordinary standalon
 
 The [actor and update queue integration](#actor-lifecycle-and-update-queue) also runs selected functions from larger source files.
 
-D3Sanctuary advances 120 ticks, owns the scene and moves one guest. Each step runs the recovered timer pass and queue driver. At tick 20 the first actor update publishes an integer attribute and verifies that 10 vitality at a factor of 4 contributes 40 hit points. At tick 30 a wall blocks the guest. At tick 60 the actor has recovered from 100 to 106 of 160 hit points and from 10 to 22 mana. Encounter reset cancels a timer due at 80. An actor-owned timer fires once at 90 and the guest moves. The host marks the actor for removal at tick 119 and checks that actor and common-data handles expire at 120. The probe checks the callback count every tick and requires both handles to expire. No recovered world loader, movement engine or replication runs.
+D3Sanctuary advances 120 ticks, owns the scene and moves one guest. Each step runs the recovered timer pass and queue driver. At tick 20 the first actor update publishes an integer attribute and verifies that 10 vitality at a factor of 4 contributes 40 hit points. At tick 30 a wall blocks the guest. At tick 60 the actor has recovered from 100 to 106 of 160 hit points and from 10 to 22 mana. Encounter reset cancels a timer due at 80. An actor-owned timer fires once at 90 and the guest moves. The [duel](#synthetic-duel) runs alongside these actions. The host marks both actors for removal at tick 119 and checks that all actor and common-data handles expire at 120. No recovered world loader, movement engine or replication runs.
 
 The [adapter](../experiments/headless/adapter/X/Common/Player.h) limits the encounter file to two player iteration declarations. Its real encounter and timer headers still come from Decomp. The [MSVC header](../experiments/headless/msvc.hpp) supplies a host state type and drops GNU attributes for this isolated target. Do not assume compatible layouts or apply it to serialized data. The base constructor and destructor can call reset, so the harness registers its guest only while the derived encounter exists.
 
@@ -80,7 +80,23 @@ The [host](../experiments/headless/vitals.cpp) opts synthetic actors into recurr
 
 The [vitals tests](../experiments/headless/vitals_tests.cpp) cover healing modifiers, suppression, frozen and zero health, reduced caps, reserved capacity, independent Hatred and Discipline, Fury decay, mana recovery outside combat and spending. In this revision the BBE compiler gives the ternary higher precedence than multiplication. The per-pool stop flag removes the flat term while percentage recovery continues. The separate actor-wide check blocks both pools during combat. These observations apply to the pinned source and fixture.
 
-The host supplies combat state and omits player services, achievements, script callbacks, buff effects, combat logging and replication. Negative health regeneration that reaches the damage path raises an unsupported-service error.
+The host supplies combat state and omits player services, achievements, script callbacks, buff effects, combat logging and replication.
+
+## Synthetic duel
+
+The [probe](../experiments/headless/probe.cpp) scripts two actors on the same server clock. Only the guest moves in the synthetic scene. The host supplies attack timing and physical damage amounts. Attacks are independent of range, AI, weapon rolls and skill targeting.
+
+| Tick | Guest HP | Rival HP | Event |
+|---|---:|---:|---|
+| 60 | 106 | 40 | Before attacks |
+| 60 | 6 | 20 | Guest hits for 20 and rival returns 100 |
+| 90 | 8 | 26 | Both regenerate on staggered update ticks |
+| 90 | 8 | 0 | Guest hits for 30. The host sets guest regeneration to −24 HP per second. |
+| 100 | 0 | 0 | The next 20-tick regeneration interval delivers 8 damage |
+
+The [combat adapter](../experiments/headless/vitals.cpp) accepts one immediate health change per payload. It uses the recovered damage eligibility and reduction functions, pooled damage attributes, and selected branches of PowerHelper_DamageInit, PowerAPI_DoDamage and sApplyDamageAttribute. Negative regeneration enters through PowerAPI_DoHitpointRegen. It skips the melee reduction step. A hit publishes the target's dirty attributes immediately and refreshes its alive flag. Death here means zero health, no new attacks and no further regeneration. The host explicitly retires the records. Power instances, timed buffs, death animations, loot and XP are outside this path.
+
+The [combat tests](../experiments/headless/combat_tests.cpp) also check invalid and expired handles, immunity, fake damage, health floors, partial and full damage-reduction recharge, exact lethal damage and overkill.
 
 ## Compile survey
 
@@ -105,4 +121,4 @@ These are first errors only. Other compiler, generated input and link requiremen
 
 ## Remaining dependencies
 
-The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next trace damage over time and the combat services required by negative health regeneration. Verify each expression and its inputs before expanding the supported set.
+The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next trace power ownership, timed effects and death event delivery. Verify each expression and its inputs before expanding the supported set.
