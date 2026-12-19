@@ -47,7 +47,7 @@ PORTS = ("LuaScript/ScriptEventParams.cpp", "LuaScript/LuaScriptInterface_wrap.c
          "System/SNephalemRift.cpp")
 
 
-def desktop_flags(src, scratch, simde, port):
+def desktop_flags(src, scratch, simde, port, *, offline=False):
     roots = []
 
     def overlay_file(relative, data):
@@ -65,6 +65,17 @@ def desktop_flags(src, scratch, simde, port):
         overlay_file(relative, data.replace(old.encode(), new.encode()))
     header = "X/Server/LuaScript/ScriptEventParams.h"
     overlay_file(header, adapt_returns((src / header).read_text(encoding="utf-8")).encode())
+    if offline:
+        # This executable has no online accounts. Keep both map footprints
+        # without constructing protobuf objects or online-service locks.
+        header = "X/Server/SGame.h"
+        data = (src / header).read_text(encoding="utf-8")
+        for kind, name in (("PendingJoinMap", "tPendingJoinMap"), ("GameAccountKickMap", "tKickMap")):
+            field = f"{kind} {name};"
+            if data.count(field) != 1:
+                raise ValueError(f"Review offline storage for {kind}")
+            data = data.replace(field, f"alignas({kind}) unsigned char offline_{name}[sizeof({kind})];")
+        overlay_file(header, data.encode())
     if port:
         for unit in PORTS:
             relative = "X/Server/" + unit

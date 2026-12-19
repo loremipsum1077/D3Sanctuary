@@ -52,6 +52,7 @@ add_library(headless_timers STATIC
   vitals.cpp
   actor_host.cpp
   timer_host.cpp
+  host_heap.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/Timers.host.cpp"
   "${decomp_src}/X/Sigma/DataStructures/DataArraysTemplated.cpp")
 target_compile_features(headless_timers PUBLIC cxx_std_17)

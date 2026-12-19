@@ -148,6 +148,43 @@ Of 135 server files, four compiled with stock MSVC. These were Network/SNetwork.
 
 These are first errors only. Other compiler, generated input and link requirements may remain. Results describe this checkout and toolchain.
 
+## Desktop link and inventory
+
+From the same x64 Visual Studio shell, use the [desktop builder](../experiments/headless/link_server.py) with the SIMDe checkout above. It needs clang-cl and Microsoft link.exe with the Windows SDK and CRT library paths configured. Use `--binary` to select an alternate Clang driver. Omit `--inventory` for a quick executable build.
+
+```powershell
+python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --inventory
+./build/desktop/d3_desktop_headless.exe
+```
+
+The builder compiles five complete, unedited server translation units plus Sigma's DataArraysTemplated.cpp. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
+
+| Server unit | Behavior exercised |
+|---|---|
+| SMemoryPools.cpp | Create and dispose four global pools with the shared tracked allocator |
+| Timers.cpp | Register two ownerless timers, advance 120 ticks and dispatch once at tick 90 |
+| System/EncounterTypes.cpp | Reset an empty encounter at tick 60 and cancel the timer due at 80 |
+| AI/BrainTranslate.cpp | Allocate the subsystem and clear a pending movement target and delays with no actor attached |
+| Network/SNetwork.cpp | Start, query and stop an in-memory listener |
+
+The [desktop host](../experiments/headless/desktop_main.cpp) supplies one thread-local game context, clock advancement and an empty roster. Each process runs two sessions and checks teardown between them. No sockets, player admission, live movement, world simulation or combat run in this executable. The earlier hybrid probe still tests synthetic combat separately.
+
+### Full server baseline
+
+The optional diagnostic pass builds all 135 server files with the three temporary ports and the standard desktop headers. It links them against the CRT, kernel32 and an empty entry point with `/OPT:NOREF`. It intentionally excludes the desktop host, Common and Sigma implementations to measure what the server files require. Its unresolved count is a baseline before adding services. No partial executable is used.
+
+For Decomp `ad7c5447`, LINK reported **2,440 distinct unresolved symbols** across 8,317 symbol and object pairs. The builder checks the distinct count against LNK1120. The private `build/desktop/inventory.json` maps decorated names to readable signatures and referring source files. Family labels are heuristic. Keep the report local.
+
+| External service | Referring server objects | Current desktop coverage |
+|---|---:|---|
+| ThreadGlobals storage and Blizzard thread lookup | 109 each | Single active context |
+| SigmaMemoryFree / SigmaMemoryNew | 103 / 82 | Tracked desktop allocator |
+| GroupDefinition::LockR / GlobalSNOGet | 66 / 63 | Missing definition and data services |
+| GameGetServerTime / ActorCommonData::GetPlace | 61 each | Clock supplied, placement missing |
+| DisplayInternalError / ExitProgram | 60 each | Fail the harness on assertions |
+
+The largest sets of unresolved references belong to SPlayer.cpp (426), LuaScript/ScriptUtil.cpp (372), Actors/Actors.cpp (308), SGame.cpp (274) and Powers/SpellEffect.cpp (272). Counts overlap. Adding these numbers would count shared services more than once.
+
 ## Remaining dependencies
 
 The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next trace power ownership, timed effects and death event delivery. Verify each expression and its inputs before expanding the supported set.
