@@ -72,18 +72,18 @@ The PC files also omit the server block of all 659 worlds, all 665 level areas a
 
 | Kind | PC files | Absent on console | No difference found | Different |
 |---|---|---|---|---|
-| Marker sets | 19,534 | 376 | 19,149 | 9 |
+| Marker sets | 19,534 | 376 | 19,158 | 0 |
 | Scenes | 3,911 | 77 | 3,652 | 182 |
-| Monsters | 3,217 | 19 | 3,114 | 84 |
-| Powers | 3,237 | 18 | 11 | 3,208 |
+| Monsters | 3,217 | 19 | 3,133 | 65 |
+| Powers | 3,237 | 18 | 3,134 | 85 |
 | Quests | 1,146 | 1 | 1,145 | 0 |
 | Conditions | 835 | 0 | 835 | 0 |
 | Level areas | 665 | 15 | 650 | 0 |
 | Worlds | 659 | 35 | 616 | 8 |
 | Game balance | 43 | 1 | 30 | 12 |
-| 12 other kinds | 3,747 | 11 | 3,731 | 5 |
+| 12 other kinds | 3,747 | 11 | 3,735 | 1 |
 
-The PC files leave out the compiled script of 2,597 powers. Most powers also differ in their settings. Those differences have not been examined yet. The balance differences are in recipes, affixes, items and the handicap table. Packed navigation squares, marker link names, some power text and the later fields of each item were not compared. Textures, sounds and other client kinds were left out.
+The PC files leave out the compiled script of 2,597 powers. PC also writes about 15,800 tags that the console files of powers lack. Nearly all hold the one value that PC always writes for that tag, which looks like the default. The table ignores such tags. The balance differences are in recipes, affixes, items and the handicap table. Packed navigation squares, marker link names, some power text and the later fields of each item were not compared. Textures, sounds and other client kinds were left out.
 
 To repeat this, write everything below `build`. The server writes the recovered layouts and the console definitions.
 
@@ -97,6 +97,35 @@ Push-Location build/desktop/full
 Pop-Location
 python tools/compare_definitions.py report build/pc-compare
 ```
+
+## Console data with PC values
+
+The server keeps the player's own console data as its base and can load PC 2.8.0 values on top of it. The [merge tool](../tools/merge_definitions.py) starts from the folder above and writes complete console files to `merged`. A host needs both games. Never commit these files or the log.
+
+```powershell
+python tools/merge_definitions.py build/pc-compare
+Remove-Item Env:D3_WRITE_LAYOUTS, Env:D3_EXPORT_LIST, Env:D3_EXPORT_FOLDER
+$env:D3_REPLACE = "$PWD/build/pc-compare/merged"
+```
+
+Start the server as before. A compile-time change to the definition lookup makes the original loader read these files first. Without `D3_REPLACE` the server reads console data only. `decisions.tsv` records the decision for every file, and for every balance row that stayed.
+
+| Kind | Files with PC values | Values | Console version kept although PC differs |
+|---|---|---|---|
+| Game balance | 12 | 2,391 | 0 |
+| Globals | 1 | 10 | 0 |
+| Monsters | 16 | 32 | 49: loot table that the PC client does not ship and the console lacks |
+| Powers | 12 | 13 | 73: the PC file lacks the compiled script |
+| Scenes | 5 | 6 | 177: model or marker set that only PC has |
+| Worlds | 0 | 0 | 8: marker set that only PC has |
+
+- A file, or one named balance row, changes completely or not at all. Rows match by name, not by position.
+- The difficulty table starts one row later on PC. Copying it by position would give each level the values of the level below it, and monsters on Normal no health. The tool proves the shift with the highest levels. Normal keeps its console values because PC leaves that row empty.
+- Files that only PC has are left out. World and level area files among them lack the server's part.
+- Seven tags on powers exist only on PC and hold a rare value. They are logged and not merged.
+- Actors, animations, models and other kinds outside the table above were not compared.
+
+Checked on 2026-12-19: the original loader returned all 46 merged files and all 36,395 other exported files unchanged. The running server reports monster health of 1, 2, 3.2 and 5.12 for the first four levels, where console data gives 1, 1.5, 2.5 and 4. The starting world and the guest run passed on this data. This does not show that combat, crafting or loot behave as on PC.
 
 ## Private PC protobuf generation
 

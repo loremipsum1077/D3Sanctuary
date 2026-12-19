@@ -11,6 +11,7 @@
 #include <io.h>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include "full_files.hpp"
 #include "NintendoSDK/Include/nn/fs/fs_Directory.h"
 #include "NintendoSDK/Include/nn/fs/fs_File.h"
@@ -44,6 +45,10 @@ namespace {
 files::path data_root;
 files::path private_root;
 std::atomic<size_t> missing_files{0};
+files::path replacement_root;
+// Filled before the first definition loads. Only the marks change later.
+std::unordered_map<uint64_t, std::atomic<bool>> replacements;
+std::atomic<size_t> replaced{0};
 
 nn::Result outcome(bool ok) {
     const uint32_t value = ok ? 0 : 1;
@@ -71,6 +76,7 @@ Target resolve(const char* name) {
         mount.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
         return {};
     if (mount == "data") return {data_root.empty() ? files::path() : data_root / relative, false};
+    if (mount == "replace") return {replacement_root.empty() ? files::path() : replacement_root / relative, false};
     return {private_root / mount / relative, true};
 }
 
@@ -94,6 +100,26 @@ bool has_game_data() {
     return !data_root.empty() && files::is_directory(data_root, error);
 }
 size_t missing_file_count() { return missing_files; }
+
+int use_replacements(const char* folder) {
+    std::error_code error;
+    replacement_root = files::absolute(folder);
+    for (files::directory_iterator it(replacement_root, error), end; !error && it != end; it.increment(error)) {
+        int group = 0, id = 0;
+        char rest = 0;
+        if (sscanf_s(it->path().filename().string().c_str(), "%d_%d.bi%c", &group, &id, &rest, 1) == 3 && rest == 'n')
+            replacements[static_cast<uint64_t>(group) << 32 | static_cast<uint32_t>(id)] = false;
+    }
+    return error ? -1 : static_cast<int>(replacements.size());
+}
+bool replacement_file(int group, int id, char* path, size_t size) {
+    const auto found = replacements.find(static_cast<uint64_t>(group) << 32 | static_cast<uint32_t>(id));
+    if (found == replacements.end()) return false;
+    std::snprintf(path, size, "replace:/%d_%d.bin", group, id);
+    if (!found->second.exchange(true)) ++replaced;
+    return true;
+}
+size_t replacements_used() { return replaced; }
 
 namespace nn::fs {
 Result OpenFile(FileHandle* out, const char* name, int mode) {

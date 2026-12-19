@@ -86,7 +86,7 @@ class Comparison:
         known = max((at for at, value in enumerate(offsets) if value), default=-1) + 1
         special = {
             # PC keeps formula text between the numbers and the compiled script.
-            "Power": [(0, 1), (1, 2), (2, 3), (3, 5), (4, 8), (5, 9), (6, 10)],
+            "Power": [(0, 1), (1, 2), (2, 3), (3, 7), (4, 8), (5, 9), (6, 10)],
             "MarkerLink": [],  # Two names on PC, two hashes on console.
             "BossEncounter": [(at, at) for at in shared],  # Three more fields at the end.
             "NavMeshDef": [(at, at) for at in shared],  # Console packs the squares.

@@ -144,6 +144,22 @@ def desktop_flags(src, scratch, simde, port, *, offline=False, whole=False):
         if data.count(line) != 1:
             raise ValueError("Review the secondary definition heap")
         overlay_file(relative, data.replace(line, line.replace("NULL", "gptMainDefinitionsMemoryHeap")).encode())
+        # A converted definition from the host replaces the packed console one.
+        relative = "X/Common/SNO/SNOFiles.cpp"
+        data = (src / relative).read_text(encoding="utf-8")
+        for pattern, text in (
+            (r"if \(ptArchive\)(\s*\{\s*tSNOFileRef\.eLocation = SNOFileReference::PACK;)",
+             "if (!(ptSNOElement->dwFlags & SNOENTRY_FLAG_CHILD_FILE) && replacement_file(ptSNOElement->tEntry.snoGroup, "
+             "ptSNOElement->tEntry.uGuid, tSNOFileRef.tRef.szPath, sizeof tSNOFileRef.tRef.szPath)) {"
+             " tSNOFileRef.eLocation = SNOFileReference::LOOSE; eSNOFileType = SNOFILETYPE_LOCAL; eXLocale = XLOCALE_GLOBAL; }"
+             r" else if (ptArchive)\1"),
+            (r"if \(!ptArchive && (!sLoadFileHeader\()",
+             r"if ((!ptArchive || eSNOFileType == SNOFILETYPE_LOCAL) && \1"),
+        ):
+            data, count = re.subn(pattern, text, data)
+            if count != 1:
+                raise ValueError("Review the definition file lookup")
+        overlay_file(relative, ("bool replacement_file(int group, int id, char* path, size_t size);\n" + data).encode())
         relative = "X/Client/SNOPreload.cpp"
         data = (src / relative).read_text(encoding="utf-8")
         line = "tContainer.push_back(pSNONames[i]);"

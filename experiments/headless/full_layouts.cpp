@@ -12,6 +12,7 @@
 const XTypeDescriptor* SNOMLGetTypeFromSNOGroup(SNOGroup group);
 int32 SNOGroupGetGroups(SNOGroup* groups);
 const SNOGroupInfo* SNOGroupGetInfo(const SNOGroup group);
+SNOElement* SNOFileLookup(const SNOName& name);
 SNOElement* SNOFileOpenForRead(const SNOName& name);
 void SNOFileClose(SNOElement* element);
 uint32 SNOFileGetDataSize(SNOElement* element, const BOOL uncompressed);
@@ -69,6 +70,13 @@ bool write_layouts(const char* path) {
                          field.nVariantTypeValue, field.nUsedElementsOffset);
         }
     }
+    // List every definition that exists, so that a converter can check references.
+    constexpr int LAST = 1 << 20;
+    for (int32 i = 0; i < count; ++i)
+        for (int id = 1; id < LAST; ++id) {
+            const SNOElement* element = SNOFileLookup(SNOName(groups[i], id));
+            if (element && element->tEntry.snoGroup == groups[i]) std::fprintf(out, "asset\t%d\t%d\n", groups[i], id);
+        }
     const bool ok = !std::ferror(out);
     return !std::fclose(out) && ok;
 }

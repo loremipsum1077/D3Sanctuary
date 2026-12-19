@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 #include "BlizzardCore/Include/Blizzard/Lock.h"
+#include "X/Common/ActorCommon.h"
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/Game.h"
 #include "X/Common/Shell/CmdLine.h"
@@ -198,6 +199,12 @@ bool boot(uint32 ticks) {
     stage("files");
     InitializeFilesNX64("data", true);
     CmdLineParse("");
+    const std::string replace = environment("D3_REPLACE");
+    if (!replace.empty()) {
+        const int count = use_replacements(replace.c_str());
+        std::printf("replacements: files=%d\n", count);
+        if (count <= 0) return fail("no converted definitions in D3_REPLACE");
+    }
     stage("SigmaInit");
     SigmaInit("D3Sanctuary", 0);
     stage("AppInitialize");
@@ -215,6 +222,11 @@ bool boot(uint32 ticks) {
     if (!finish_preload()) return fail("definitions are still loading");
     SNOPreload::InitializeForGame();
     if (!finish_preload()) return fail("game definitions are still loading");
+    if (!replace.empty()) {  // Show that the running server sees the merged balance.
+        std::printf("monster health by level:");
+        for (int level = 0; level < 4; ++level) std::printf(" %.2f", ActorGetHandicapHealthScalar(level));
+        std::puts("");
+    }
     stage("SNetworkStart");
     SNetworkStart();
     if (!SNetworkIsRunning()) return fail("listener did not start");
@@ -258,6 +270,7 @@ bool boot(uint32 ticks) {
     const int visits = std::max(2, std::atoi(environment("D3_GUEST_VISITS").c_str()));
     for (int i = 0; i < visits; ++i)
         if (!visit(game, i % 2 == 0)) return false;
+    if (!replace.empty()) std::printf("replacements: used=%zu\n", replacements_used());
     stage("shutdown");
     {
         Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
