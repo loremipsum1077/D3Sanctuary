@@ -1,4 +1,5 @@
 // Boot the recovered server code as far as it goes. No window, no sockets.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,13 +50,26 @@ bool fail(const char* reason) {
     return false;
 }
 
+// Two threads change a game. The listener thread holds the mutex and the game
+// worker holds the semaphore. Stop both before looking at game data.
+class ServerPause {
+public:
+    ServerPause() : lock_(sgtServerIdleMutex) { sgtAppGlobals.tGlobalServerSemaphore.WaitForever(); }
+    ~ServerPause() { sgtAppGlobals.tGlobalServerSemaphore.Set(); }
+    ServerPause(const ServerPause&) = delete;
+    ServerPause& operator=(const ServerPause&) = delete;
+
+private:
+    Blizzard::Lock::ScopedMutex lock_;
+};
+
 uint32 server_time(SGameID game) {
-    Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+    const ServerPause pause;
     return SGameManager::GameGet(game).tGCD.dwServerTime;
 }
 
 bool world_created(SGameID id) {
-    Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+    const ServerPause pause;
     TDataArrayIterator<SWorld> it;
     while (SGameManager::GameGet(id).ptSWorlds->Iterate(it))
         if (SWorldIsCreated(*it.ptElement)) return true;
@@ -88,7 +102,7 @@ bool finish_preload() {
 // A game that ticks but holds nothing is not a success.
 struct Population { uint32 worlds, scenes, actors; };
 Population population(SGameID id) {
-    Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+    const ServerPause pause;
     SGame& game = SGameManager::GameGet(id);
     const Population found{game.ptSWorlds->GetTotalCount(), game.ptSScenes->GetTotalCount(),
                            game.tGCD.ptACDGlobals->ptACDs->GetTotalCount()};
@@ -99,7 +113,7 @@ Population population(SGameID id) {
 // Run a check inside the game context, as the server thread does.
 template <class Check>
 auto inside(SGameID id, Check check) {
-    Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+    const ServerPause pause;
     const BOOL back = GameServerCodeEnter_Track() || _GameServerCodeEnter(id);
     auto result = check();
     GameServerCodeLeave_Tracked(back);
@@ -240,7 +254,10 @@ bool boot(uint32 ticks) {
     if (elapsed < created + ticks) return fail("game time did not advance");
     const Population empty = population(game);
     if (!empty.worlds || !empty.scenes) return fail("the starting world is empty");
-    if (!visit(game, true) || !visit(game, false)) return false;
+    // Alternate between a requested logout and a lost connection.
+    const int visits = std::max(2, std::atoi(environment("D3_GUEST_VISITS").c_str()));
+    for (int i = 0; i < visits; ++i)
+        if (!visit(game, i % 2 == 0)) return false;
     stage("shutdown");
     {
         Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);

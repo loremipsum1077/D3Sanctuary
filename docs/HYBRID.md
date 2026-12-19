@@ -306,7 +306,7 @@ Scenes sleep until a player is near. The world holds no actors before the join a
 | 18 | Party lookups for the account and hero | One synthetic hero |
 | 19 | Hero held still after joining | Guest reports that loading finished |
 | 20 | Logout ignored | Guest starts the logout timer first, as the original client does |
-| 21 | A step ignored after rejoining, in one early run | Guest answers forced positions. The server waits for that answer before it accepts steps. Seen once and not reproduced, so this cause is likely but unproven. |
+| 21 | Now and then a step got lost or the game worker crashed | The host read game data while the game worker changed it. The host now stops both server threads first, as the original application could. |
 
 ### Next to implement
 
