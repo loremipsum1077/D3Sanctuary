@@ -1,5 +1,6 @@
 #include "world.hpp"
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using namespace sanctuary;
@@ -52,4 +53,38 @@ int main() {
         CHECK(!world.position(actor));
         previous = actor;
     }
+
+    CHECK(!world.load({3, 3, {{3, 0}}}));
+    CHECK(world.load({3, 3, {{1, 0}}}));
+    CHECK(!world.spawn_player({1, 0}));
+    const auto player = world.spawn_player({0, 0}).value();
+    CHECK(!world.spawn({0, 0}));
+    const auto blocker = world.spawn({1, 1}).value();
+    CHECK(!world.schedule_move(player, 1, {2, 0}));
+    CHECK(!world.schedule_move(blocker, 1, {1, 0}));
+    CHECK(world.schedule_move(blocker, 2, {0, 1}));
+    CHECK(world.walk(player, 1, {0, 1}) == MoveResult::rate_limited);
+    world.step();
+    CHECK(world.walk(blocker, 1, {0, 1}) == MoveResult::unknown_player);
+    CHECK(world.walk(player, 2, {1, 0}) == MoveResult::wall);
+    CHECK(world.walk(player, 3, {-1, 0}) == MoveResult::outside);
+    CHECK(world.walk(player, 4, {1, 1}) == MoveResult::invalid_step);
+    CHECK(world.walk(player, 5, {0, 0}) == MoveResult::invalid_step);
+    CHECK(world.walk(player, 6, {std::numeric_limits<int>::min(), 0}) == MoveResult::invalid_step);
+    CHECK(world.walk(player, 7, {2, 0}) == MoveResult::invalid_step);
+    CHECK(world.walk(player, 8, {0, 1}) == MoveResult::moved);
+    CHECK(world.walk(player, 9, {0, 1}) == MoveResult::rate_limited);
+    CHECK(world.step() == 0);
+    CHECK(world.walk(player, 9, {0, 1}) == MoveResult::stale);
+    CHECK(world.walk(player, 8, {0, 1}) == MoveResult::stale);
+    CHECK(world.walk(player, 10, {1, 0}) == MoveResult::occupied);
+    CHECK((world.position(player).value() == Cell{0, 1}));
+    CHECK(world.despawn(blocker));
+    CHECK(world.walk(player, 11, {1, 0}) == MoveResult::moved);
+    CHECK(world.despawn(player));
+    CHECK(!world.players());
+    CHECK(world.walk(player, 12, {1, 0}) == MoveResult::unknown_player);
+    CHECK(world.spawn_player({1, 1}));
+    world.stop();
+    CHECK(!world.players());
 }

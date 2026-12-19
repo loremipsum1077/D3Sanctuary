@@ -46,9 +46,22 @@ Static inspection of NSDiablo3Decomp at `15034faa724ae1c5cc39187f6e4d813f17c122d
 
 The [world tests](../tests/world.cpp) check cancellation, same-tick order, invalid cells and two full lifecycles. These are independent design tests. They do not compare against running console code.
 
+## Player input and collision
+
+These checks come from distinct paths in the same snapshot. A movement message does not necessarily reach every collision routine listed here.
+
+| Source anchor | Observed dependency | Synthetic rule |
+|---|---|---|
+| Network/ServerMessageReceive.cpp:2191–2218 | Normal translation checks flags, resolves the sending player's actor and movement state, and invokes validation for remote players. | Resolve a live player handle. Ordinary entities cannot submit walking input. |
+| Movement/SActorMovement.cpp:2784,2812–2864 | Validation considers the player, prediction horizon, base tick, finite coordinates, world and whether movement is permitted. | Accept only increasing positive sequences and unit cardinal integer deltas. Allow one successful step per player per tick starting at tick 1. |
+| ../Common/Movement/ActorMovement.cpp:1879–1927 | The vector collision overload uses position, radius, collision settings and a swept circle query. | Restrict the player to one adjacent cell. Reject diagonal and long steps before coordinate arithmetic. |
+| ../Common/WorldCommonCollision.cpp:147–197,230 | The sweep can test navigation geometry and use broad and narrow collision checks for actor common data. It also references a navigation cell. | Check bounds, static walls and live occupancy in that order. Reject the move without changing position. |
+
+The [walk fixture](MANAGEMENT.md) uses point occupancy on a flat grid. Continuous sweeps, actor radii, slopes and client prediction remain outside the fixture. The existing scheduled marker API places non-player entities at a destination and checks occupancy on execution. Player handles cannot use it.
+
 ## Next trace and verification
 
-Trace movement intent through collision and passability checks to the authoritative position. Identify which scene identifiers and blocked-cell data the next synthetic fixture needs. Track visibility removal separately from local entity disposal.
+Trace how accepted movement updates the player's visible state and how a rejected move is corrected. Track visibility removal separately from local entity disposal.
 
 To check the snapshot from a separate Decomp checkout, run the following read-only commands. Use symbol names to relocate anchors when the source revision changes.
 

@@ -67,6 +67,16 @@ class Management(unittest.TestCase):
         self.call("simulate", "invalid_arguments", 2)
         self.assertFalse(self.root.exists())
 
+    def test_walk(self):
+        run = subprocess.run([EXE, "simulate", "--walk", "--json"], check=True,
+                             capture_output=True, text=True, timeout=5)
+        self.assertEqual(self.check(run.stdout, "simulate", "simulation_complete", 0),
+                         "stopped")
+        result = json.loads(run.stdout)
+        self.assertEqual((result["ticks"], result["players"], result["moves"],
+                          result["rejected"], result["finalCell"]), (120, 1, 7, 5, [3, 0]))
+        self.call("setup", "invalid_arguments", 2, "--walk")
+
     def test_setup(self):
         self.call("doctor", "setup_required", 3)
         self.assertFalse(self.root.exists())

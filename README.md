@@ -8,9 +8,10 @@ Run the deterministic simulation after following the [build and install steps](d
 
 ```sh
 build/stage/bin/d3sanctuary simulate --json
+build/stage/bin/d3sanctuary simulate --walk --json
 ```
 
-One test marker moves four times in an 8 × 8 scene with zero players. The command exits after checking the final position and cleanup. It needs no game installation, configuration or running service.
+The walk scenario drives a simulated player around a wall and checks five rejected inputs. The original scenario remains available without `--walk`. One test marker moves four times in an 8 × 8 scene with zero players. The command exits after checking the final position and cleanup. It needs no game installation, configuration or running service.
 
 The [management CLI](docs/MANAGEMENT.md) builds independently and runs a synthetic process for launcher development. It opens no game endpoint. D3TownPortal will live in a separate repository.
 

@@ -19,6 +19,8 @@ struct SimulationResult {
     sanctuary::Tick ticks;
     std::size_t moves;
     sanctuary::Cell final_cell;
+    std::size_t players;
+    std::size_t rejected = 0;
 };
 
 // All string values in the wire format come from fixed literals.
@@ -36,20 +38,67 @@ struct Output {
             if (command == "doctor")
                 std::cout << R"(,"capabilities":{"synthetic":true,"retail":false,"nsd3recomp":false,"saves":false})";
             if (run)
-                std::cout << ",\"ticks\":" << run->ticks << ",\"players\":0,\"moves\":"
-                          << run->moves << ",\"finalCell\":[" << run->final_cell.x
+                std::cout << ",\"ticks\":" << run->ticks << ",\"players\":" << run->players
+                          << ",\"moves\":" << run->moves << ",\"rejected\":" << run->rejected
+                          << ",\"finalCell\":[" << run->final_cell.x
                           << "," << run->final_cell.y << "]";
             std::cout << "}" << std::endl;
         } else {
             std::cout << command << ": " << code << " (" << state << ")";
             if (run)
-                std::cout << " ticks=" << run->ticks << " players=0 moves=" << run->moves
+                std::cout << " ticks=" << run->ticks << " players=" << run->players
+                          << " moves=" << run->moves << " rejected=" << run->rejected
                           << " finalCell=(" << run->final_cell.x << "," << run->final_cell.y << ")";
             std::cout << std::endl;
         }
         return result;
     }
 };
+
+int finish(const Output& out, sanctuary::World& world, const SimulationResult& run) {
+    world.stop();
+    if (world.running() || world.entities() || world.players() || world.pending())
+        return out.report("shutdown_failed", 6);
+    return out.report("simulation_complete", 0, "stopped", &run);
+}
+
+int simulate_walk(const Output& out) {
+    using Result = sanctuary::MoveResult;
+    struct Input {
+        sanctuary::Cell delta;
+        Result expected;
+    };
+    constexpr Input route[] = {
+        {{1, 0}, Result::wall}, {{2, 0}, Result::invalid_step},
+        {{0, 1}, Result::moved}, {{1, 0}, Result::wall},
+        {{0, 1}, Result::moved}, {{1, 0}, Result::moved},
+        {{1, 0}, Result::moved}, {{0, -1}, Result::moved},
+        {{0, -1}, Result::moved}, {{1, 0}, Result::occupied},
+        {{0, -1}, Result::moved}, {{0, -1}, Result::outside}
+    };
+    sanctuary::World world;
+    if (!world.load({6, 5, {{2, 1}, {2, 2}}})) return out.report("scene_failed", 6);
+    const auto player = world.spawn_player({1, 1});
+    if (!player || !world.spawn({4, 1})) return out.report("spawn_failed", 6);
+    std::size_t moves = 0, rejected = 0;
+    std::uint64_t sequence = 0;
+    for (const auto& input : route) {
+        for (int i = 0; i < 10; ++i) world.step();
+        const auto before = world.position(*player);
+        const auto result = world.walk(*player, ++sequence, input.delta);
+        if (result != input.expected) return out.report("movement_failed", 6);
+        if (result == Result::moved) {
+            ++moves;
+        } else {
+            if (!(world.position(*player) == before)) return out.report("movement_failed", 6);
+            ++rejected;
+        }
+    }
+    const auto cell = world.position(*player);
+    if (world.tick() != 120 || world.players() != 1 || !cell || cell->x != 3 || cell->y != 0)
+        return out.report("simulation_failed", 6);
+    return finish(out, world, {world.tick(), moves, *cell, world.players(), rejected});
+}
 
 int simulate(const Output& out) {
     sanctuary::World world;
@@ -66,11 +115,7 @@ int simulate(const Output& out) {
     if (world.tick() != 120 || moves != 4 || world.pending() || !cell ||
         cell->x != 5 || cell->y != 1)
         return out.report("simulation_failed", 6);
-    world.stop();
-    if (world.running() || world.entities() || world.pending())
-        return out.report("shutdown_failed", 6);
-    const SimulationResult run{world.tick(), moves, *cell};
-    return out.report("simulation_complete", 0, "stopped", &run);
+    return finish(out, world, {world.tick(), moves, *cell, world.players()});
 }
 
 void touch(const fs::path& file) {
@@ -154,11 +199,13 @@ int main(int argc, char** argv) {
     try {
         fs::path root;
         bool synthetic = false;
+        bool walk = false;
         bool invalid = false;
         for (int i = 1; i < argc; ++i) {
             const fs::path arg(argv[i]);
             if (arg == "--json" && !out.json) out.json = true;
             else if (arg == "--synthetic" && !synthetic) synthetic = true;
+            else if (arg == "--walk" && !walk) walk = true;
             else if (arg == "--data-dir" && root.empty() && i + 1 < argc
                      && fs::path(argv[i + 1]).native().find(fs::path("--").native()) != 0)
                 root = argv[++i];
@@ -169,11 +216,11 @@ int main(int argc, char** argv) {
             else invalid = true;
         }
         if (out.command == "simulate" && !invalid && !synthetic && root.empty())
-            return simulate(out);
-        if (invalid || root.empty() || out.command == "unknown" || out.command == "simulate" ||
+            return walk ? simulate_walk(out) : simulate(out);
+        if (invalid || walk || root.empty() || out.command == "unknown" || out.command == "simulate" ||
             (synthetic && out.command != "start")) {
             if (!out.json)
-                std::cout << "Usage: d3sanctuary simulate [--json]\n"
+                std::cout << "Usage: d3sanctuary simulate [--walk] [--json]\n"
                              "       d3sanctuary doctor|setup|start|status|stop|backup|restore "
                              "--data-dir DIR [--json] [--synthetic (start only)]\n";
             return out.report("invalid_arguments", 2);
