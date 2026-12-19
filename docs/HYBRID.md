@@ -7,7 +7,7 @@ Tested on Windows x64 with MSVC 19.44, Debug and Release, and NSDiablo3Decomp de
 From D3Sanctuary with the two repositories side by side, CMake, Visual Studio 2022 C++ tools and Python installed, run in PowerShell
 
 ```powershell
-cmake -S . -B build-hybrid -G "Visual Studio 17 2022" -A x64 -DD3_DECOMP_ROOT=../NSDiablo3Decomp
+cmake -S . -B build-hybrid -G "Visual Studio 17 2022" -A x64 "-DD3_DECOMP_ROOT=$((Resolve-Path ../NSDiablo3Decomp).Path)"
 cmake --build build-hybrid --config Release
 ctest --test-dir build-hybrid -C Release --output-on-failure
 ./build-hybrid/experiments/headless/Release/d3_headless_probe.exe
@@ -16,7 +16,7 @@ ctest --test-dir build-hybrid -C Release --output-on-failure
 Expected output
 
 ```text
-headless: passed ticks=120 callbacks=1 cancelled=1 listener=in-memory
+headless: passed ticks=120 callbacks=1 cancelled=1 actor=retired listener=in-memory
 ```
 
 Use a separate build directory without D3_DECOMP_ROOT for the ordinary standalone CLI. CMake caches the path in the hybrid build.
@@ -30,7 +30,9 @@ Use a separate build directory without D3_DECOMP_ROOT for the ordinary standalon
 | Timers.cpp | Registration, due-time calculation, owner lookup, cancellation, iteration and dispatch | Clock, game context, memory and synthetic owner records |
 | ../Sigma/DataStructures/DataArraysTemplated.cpp and header | Tracking list and templated storage, generation IDs, iteration and deletion | Host allocation, string copy and a host hash for seeding IDs |
 
-D3Sanctuary advances 120 ticks, owns the scene and moves one guest. Every step calls the recovered GameTimersUpdate. At tick 30 a wall blocks the guest. At tick 60 encounter reset cancels a timer due at 80. The other timer fires once at 90 and the guest moves. The probe checks the callback count every tick and requires both handles to expire. No recovered world loader, movement engine or replication runs.
+The [actor and update queue integration](#actor-lifecycle-and-update-queue) also runs selected functions from larger source files.
+
+D3Sanctuary advances 120 ticks, owns the scene and moves one guest. Each step runs the recovered timer pass and queue driver. At tick 20 the first actor update publishes a synthetic integer attribute. At tick 30 a wall blocks the guest. At tick 60 encounter reset cancels a timer due at 80. An actor-owned timer fires once at 90 and the guest moves. The host marks the actor for removal at tick 119 and checks that actor and common-data handles expire at 120. The probe checks the callback count every tick and requires both handles to expire. No recovered world loader, movement engine or replication runs.
 
 The [adapter](../experiments/headless/adapter/X/Common/Player.h) limits the encounter file to two player iteration declarations. Its real encounter and timer headers still come from Decomp. The [MSVC header](../experiments/headless/msvc.hpp) supplies a host state type and drops GNU attributes for this isolated target. Do not assume compatible layouts or apply it to serialized data. The base constructor and destructor can call reset, so the harness registers its guest only while the derived encounter exists.
 
@@ -40,7 +42,20 @@ The [CMake target](../experiments/headless/CMakeLists.txt) redirects six console
 
 The [host](../experiments/headless/timer_host.cpp) supplies one active game context at a time because the recovered data array tracking list is global. The world provides a monotonically increasing 32-bit clock. The game heap and global tracking heap use aligned host allocations through the recovered XMemoryAllocatorInterface. Teardown disposes timers before the tracker and fails on outstanding blocks. Timer IDs are session-local. The host hash and simplified owner records do not establish console ABI compatibility.
 
-The [timer tests](../experiments/headless/timer_tests.cpp) exercise clear, alignment and resize, delayed dispatch, cancellation from a callback, stale handles, owner counts and teardown with pending timers over 16 sessions. Timers.cpp lines 365–379 skip callbacks for missing actor common data (ACD). Actor IDs have no equivalent check there. The test cancels the actor timer before removing its actor so the owner count can be decremented. General actor teardown remains unimplemented.
+The [timer tests](../experiments/headless/timer_tests.cpp) exercise clear, alignment and resize, delayed dispatch, cancellation from a callback, stale handles, owner counts and teardown with pending timers over 16 sessions. Timers.cpp lines 365–379 skip callbacks for missing actor common data (ACD). Actor IDs have no equivalent check there. Register actor timers through the host's actor_timer method so retirement cancels them before the next timer pass. Direct ACD timers rely on the recovered lookup at dispatch. The test removes their owner before the due tick.
+
+## Actor lifecycle and update queue
+
+The [preparation script](../experiments/headless/prepare_queue.py) checks five source files against normalized SHA-256 digests before selecting declarations and complete functions in the private build directory. It needs Python even when hybrid tests are disabled. Use the reviewed revision above. On source drift, review the ranges and their dependencies before updating the digests. The default build skips this step.
+
+| Source at ad7c5447 | Recovered behavior used | Host responsibility |
+|---|---|---|
+| Server/SGame.h and SGame.cpp | Update records, 128 buckets, insertion, earlier rescheduling, removal, update acknowledgement, counters and the queue processing loop | Initialize the queue and clock, close each tick, handle the attribute update kind. Logging, buffs, spawn scripts, inventory and crowd control hooks are inactive. |
+| Server/Actors/Actors.cpp | Actor lookup, selection and release of attribute buckets, triggering an attribute update | Allocate a minimal non-item actor, bind common data, cancel owned work and release records. |
+| Common/ActorCommonData.h | Checked lookup, direct lookup and owner resolution | Store reduced records in the recovered data arrays. Validate external handles before direct lookup. |
+| Common/Attributes/FastAttribute.cpp and FastAttributeStructs.h | Parameterized attribute key construction and decoding | Stage integer writes by key, coalesce duplicates and publish on dispatch. No definition tables, derived values, regeneration or network sync. |
+
+The [actor tests](../experiments/headless/actor_tests.cpp) cover generation changes after slot reuse, separate parameter values, coalescing, invalid keys, deferred deletion, cancellation on shutdown, 100 updates in one bucket, FIFO order across tick 128 and the difference between zero delay during a timer callback and after dispatch. The host advances through every intermediate tick. Explicit delays are limited to 0 through 127. This fixture supports 256 live actors in one session and the scripted timeline stays within 32-bit server time.
 
 ## Compile survey
 
@@ -65,4 +80,4 @@ These are first errors only. Other compiler, generated input and link requiremen
 
 ## Remaining dependencies
 
-The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Investigate actor teardown and scheduled work before connecting longer-lived actors. Keep the timer regression test isolated from that work.
+The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next isolate attribute definitions, pooled groups and dirty dependency evaluation. The synthetic attribute map remains the test control.

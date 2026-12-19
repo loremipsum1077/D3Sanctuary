@@ -40,32 +40,31 @@ void test_session() {
     Event first, removed, blocked, actor;
     TimerSession timers;
     check(timers.allocations() != 0 && GameGetServerTime() == 0, "initialization");
-    auto& game = SGameManager::GameGet();
-    game.owners.emplace(1, ActorCommonData{});
-    game.owners.emplace(2, ActorCommonData{});
-    game.actors.emplace(5, Actor{1});
+    const auto live = timers.spawn();
+    const auto gone = timers.spawn();
+    const auto owner = ActorGet(live)->idACD;
+    const auto missing = ActorGet(gone)->idACD;
     timers.advance(10);
-    const auto a = TimerRegister(1, TIMER_OWNER_ACD, 3, &first, record);
-    const auto b = TimerRegister(2, TIMER_OWNER_ACD, 3, &removed, record);
-    const auto c = TimerRegister(5, TIMER_OWNER_ACTOR, 4, &actor, record);
+    const auto a = TimerRegister(owner, TIMER_OWNER_ACD, 3, &first, record);
+    const auto b = TimerRegister(missing, TIMER_OWNER_ACD, 3, &removed, record);
+    const auto c = timers.actor_timer(live, 4, &actor, record);
     first.cancel = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 5, &blocked, record);
-    check(ACDGet(1).dwTimerCount == 2 && ACDGet(2).dwTimerCount == 1, "ownership");
-    game.owners.erase(2);
+    check(ACDGet(owner).dwTimerCount == 2 && ACDGet(missing).dwTimerCount == 1, "ownership");
+    check(timers.retire(gone), "flag owner");
     timers.advance(12);
     check(!first.count && TimerGetTime(a) == 13, "early");
     timers.advance(13);
-    check(first.count == 1 && first.time == 13 && first.owner == 1, "dispatch");
+    check(first.count == 1 && first.time == 13 && first.owner == owner, "dispatch");
     check(!removed.count && !TimerExists(b), "missing common data");
-    check(!TimerExists(a) && !TimerExists(first.cancel) && ACDGet(1).dwTimerCount == 1,
+    check(!TimerExists(a) && !TimerExists(first.cancel) && ACDGet(owner).dwTimerCount == 1,
           "callback cancellation");
     timers.advance(14);
-    check(actor.count == 1 && actor.owner == 5 && !TimerExists(c) &&
-          ACDGet(1).dwTimerCount == 0, "actor dispatch");
-    const auto retiring = TimerRegister(5, TIMER_OWNER_ACTOR, 1, &blocked, record);
-    check(ACDGet(1).dwTimerCount == 1, "retiring actor");
-    TimerUnregister(retiring);
-    game.actors.erase(5);
-    check(!TimerExists(retiring) && ACDGet(1).dwTimerCount == 0, "actor cancellation");
+    check(actor.count == 1 && actor.owner == live && !TimerExists(c) &&
+          ACDGet(owner).dwTimerCount == 0, "actor dispatch");
+    const auto retiring = timers.actor_timer(live, 1, &blocked, record);
+    check(ACDGet(owner).dwTimerCount == 1, "retiring actor");
+    check(timers.retire(live), "flag actor");
+    check(!TimerExists(retiring) && ACDGet(owner).dwTimerCount == 0, "actor cancellation");
     const auto pending = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 20, &blocked, record);
     TimerUnregister(a);
     timers.advance(15);

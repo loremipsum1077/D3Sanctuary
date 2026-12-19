@@ -88,20 +88,8 @@ SGame& SGameManager::GameGet() {
     if (!current) throw std::logic_error("no timer context");
     return *current;
 }
-uint32 GameGetServerTime() { return SGameManager::GameGet().tick; }
-
-ActorCommonData* ACDTryToGet(ACDID id) {
-    auto& owners = SGameManager::GameGet().owners;
-    auto it = owners.find(id);
-    return it == owners.end() ? nullptr : &it->second;
-}
-ActorCommonData& ACDGet(ACDID id) { return SGameManager::GameGet().owners.at(id); }
-Actor* ActorTryToGet(ActorID id) {
-    auto& actors = SGameManager::GameGet().actors;
-    auto it = actors.find(id);
-    return it == actors.end() ? nullptr : &it->second;
-}
-Actor* ActorGet(ActorID id) { return &SGameManager::GameGet().actors.at(id); }
+GameCommonData& GameGetActiveGameCommonData() { return SGameManager::GameGet().common; }
+uint32 GameGetServerTime() { return GameGetActiveGameCommonData().dwServerTime; }
 
 TimerSession::TimerSession() {
     if (current) throw std::logic_error("nested timer context");
@@ -110,6 +98,7 @@ TimerSession::TimerSession() {
     try {
         DataArrayTrackerInit();
         TimersInitializeForGame();
+        initialize_actors();
     } catch (...) {
         if (gptTrackedDAList) DataArrayTrackerDispose();
         current = nullptr;
@@ -117,6 +106,7 @@ TimerSession::TimerSession() {
     }
 }
 TimerSession::~TimerSession() {
+    dispose_actors();
     TimersDisposeForGame();
     DataArrayTrackerDispose();
     current = nullptr;
@@ -124,7 +114,13 @@ TimerSession::~TimerSession() {
         std::terminate();
 }
 void TimerSession::advance(uint32 tick) {
-    if (tick <= game.tick) throw std::logic_error("non-increasing tick");
-    game.tick = tick;
-    GameTimersUpdate();
+    auto& now = game.common.dwServerTime;
+    if (tick <= now) throw std::logic_error("non-increasing tick");
+    while (now < tick) {
+        ++now;
+        globals.dwFlags &= ~(1u << SGAMEGLOBALS_NO_MORE_UPDATES_THIS_TICK);
+        GameTimersUpdate();
+        dispatch();
+        globals.dwFlags |= 1u << SGAMEGLOBALS_NO_MORE_UPDATES_THIS_TICK;
+    }
 }

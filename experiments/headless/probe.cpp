@@ -68,13 +68,16 @@ int main() try {
         Encounter encounter;
         check(encounter.idTickTimer == TIMERID_INVALID && !encounter.dwFlags, "initial");
         Player guest{world.spawn_player({1, 1}).value(), true};
+        const auto actor = timers.spawn();
+        const auto common = ActorGet(actor)->idACD;
+        check(ACDGetOwner(common) == actor && timers.set_attribute(actor, 1, 0, 42), "actor spawn");
         RosterEntry membership(guest);
         const auto on_due = [](TimerID, DataID, void* data) {
             ++*static_cast<int*>(data);
         };
         const auto cancelled = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 80, &callbacks, on_due);
         encounter.idTickTimer = cancelled;
-        const auto due = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 90, &callbacks, on_due);
+        const auto due = timers.actor_timer(actor, 90, &callbacks, on_due);
         check(TimerExists(cancelled) && TimerGetTime(due) == 90, "registration");
         encounter.dwFlags = 1;
         encounter.nStartPromptsOut = 1;
@@ -84,6 +87,10 @@ int main() try {
             world.step();
             timers.advance(static_cast<uint32>(world.tick()));
             check(callbacks == (world.tick() >= 90 ? 1 : 0), "dispatch");
+            if (world.tick() == 20)
+                check(timers.attribute(actor, 1, 0) == 42 && timers.dispatched.size() == 1, "attributes");
+            if (world.tick() == 119)
+                check(timers.retire(actor), "retire");
             if (world.tick() == 30)
                 check(world.walk(guest.entity, 1, {1, 0}) == sanctuary::MoveResult::wall, "wall");
             if (world.tick() == 60) {
@@ -95,7 +102,8 @@ int main() try {
             if (world.tick() == 90)
                 check(world.walk(guest.entity, 2, {0, 1}) == sanctuary::MoveResult::moved, "walk");
         }
-        check(!TimerExists(due) && world.despawn(guest.entity), "leave");
+        check(!TimerExists(due) && !ActorTryToGet(actor) && !ACDTryToGet(common) &&
+              world.despawn(guest.entity), "leave");
     }
     SNetworkStop();
     SNetworkStop();
@@ -103,7 +111,7 @@ int main() try {
     check(world.tick() == 120 && !world.running() && !SNetworkIsRunning() &&
           stops == 1 && callbacks == 1, "shutdown");
     std::cout << "headless: passed ticks=" << world.tick()
-              << " callbacks=" << callbacks << " cancelled=1 listener=in-memory\n";
+              << " callbacks=" << callbacks << " cancelled=1 actor=retired listener=in-memory\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << "headless: failed " << error.what() << '\n';
