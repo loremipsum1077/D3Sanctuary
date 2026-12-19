@@ -31,6 +31,8 @@ constexpr uint32_t kConnection = 0x65446991; // bnet.protocol.connection.Connect
 constexpr uint32_t kAuthServer = 0x0DECFC01; // bnet.protocol.authentication.AuthenticationServer
 constexpr uint32_t kAuthClient = 0x71240E35; // bnet.protocol.authentication.AuthenticationClient
                                              // (the listener the server calls on the client)
+constexpr uint32_t kAccount = 0x62DA0891;    // bnet.protocol.account.AccountService
+constexpr uint32_t kSession = 0x1E688C05;    // bnet.protocol.session.SessionService
 }
 
 // A response carries this value in Header.service_id instead of a target service.
@@ -203,6 +205,27 @@ struct LogonResult {
         w.varint_field(1, error_code);
         w.message_field(2, account_id.serialize());
         for (const auto &g : game_account_id) w.message_field(3, g.serialize());
+        return w.take();
+    }
+};
+
+// --- bgs.protocol.session.v1.CreateSessionResponse { string session_id = 1; } ---
+struct CreateSessionResponse {
+    std::string session_id;
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.string_field(1, session_id);
+        return w.take();
+    }
+};
+
+// --- bgs.protocol.account.v1.GetAccountStateResponse { AccountState state = 1; } ---
+// AccountState has no required fields, so an empty one is a valid "nothing to
+// report" answer: enough to satisfy the client without inventing account data.
+struct GetAccountStateResponse {
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.message_field(1, {}); // empty AccountState
         return w.take();
     }
 };

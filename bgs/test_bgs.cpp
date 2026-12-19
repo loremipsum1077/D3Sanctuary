@@ -275,6 +275,51 @@ int main() {
         CHECK(ok);
     }
 
+    // --- post-logon: CreateSession and GetAccountState from captured bytes ---
+    {
+        Session s;
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+
+        // SessionService.CreateSession (captured body) -> CreateSessionResponse.
+        Header hs;
+        hs.service_id = 0; hs.method_id = 1; hs.token = 3;
+        hs.service_hash = service_hash::kSession;
+        auto sbody = hex("0a150a050d00000000120c0d000000001500000000180015"
+                         "34366e571d53556e6528d08c063209446961626c6f4949493a00");
+        auto sframe = client_frame(ws::Binary, build_message(hs, sbody));
+        auto sreply = s.feed(sframe.data(), sframe.size());
+        ws::Frame sf; size_t su = 0;
+        CHECK(ws::decode(sreply, sf, su));
+        Message sm = parse_message(sf.payload);
+        CHECK(sm.header.service_id == kResponseServiceId);
+        CHECK(sm.header.token == 3);
+        // response body carries a session_id string at field 1
+        ProtoReader sr(sm.body);
+        bool saw_session = false;
+        while (!sr.done()) {
+            WireType wt; uint32_t f = sr.tag(wt);
+            if (f == 1 && wt == WireType::Bytes) { sr.bytes(); saw_session = true; }
+            else sr.skip(wt);
+        }
+        CHECK(saw_session);
+
+        // AccountService.GetAccountState (captured body) -> GetAccountStateResponse.
+        Header ha;
+        ha.service_id = 0; ha.method_id = 30; ha.token = 2;
+        ha.service_hash = service_hash::kAccount;
+        auto abody = hex("0a1209000000000000000111000000000000000052021001");
+        auto aframe = client_frame(ws::Binary, build_message(ha, abody));
+        auto areply = s.feed(aframe.data(), aframe.size());
+        ws::Frame af; size_t au = 0;
+        CHECK(ws::decode(areply, af, au));
+        Message am = parse_message(af.payload);
+        CHECK(am.header.service_id == kResponseServiceId);
+        CHECK(am.header.token == 2);
+    }
+
     // --- an unknown service is logged and gets an empty OK ---
     {
         Session s;

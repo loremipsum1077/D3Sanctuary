@@ -147,6 +147,10 @@ private:
             return handle_connect(msg);
         if (hash == service_hash::kAuthServer && msg.header.method_id == 1)
             return handle_logon(msg);
+        if (hash == service_hash::kSession && msg.header.method_id == 1)
+            return handle_create_session(msg);
+        if (hash == service_hash::kAccount && msg.header.method_id == 30)
+            return handle_get_account_state(msg);
 
         char buf[96];
         std::snprintf(buf, sizeof(buf),
@@ -191,7 +195,25 @@ private:
         return out;
     }
 
+    // SessionService.CreateSession: hand back a session id so the client has a
+    // session to carry. A private server can mint any id.
+    std::vector<uint8_t> handle_create_session(const Message &msg) {
+        log("SessionService.CreateSession -> CreateSessionResponse");
+        CreateSessionResponse resp;
+        resp.session_id = "d3-session-" + std::to_string(++session_counter_);
+        return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
+    }
+
+    // AccountService.GetAccountState: answer with an empty account state (valid;
+    // no fields are required). Enough to satisfy the query without inventing data.
+    std::vector<uint8_t> handle_get_account_state(const Message &msg) {
+        log("AccountService.GetAccountState -> GetAccountStateResponse");
+        GetAccountStateResponse resp;
+        return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
+    }
+
     std::vector<uint8_t> in_;
+    uint32_t session_counter_ = 0;
     uint32_t server_token_ = 2; // token space for server-initiated calls
     bool upgraded_ = false;
     bool closed_ = false;
