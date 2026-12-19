@@ -2,6 +2,8 @@
 
 Static inspection of NSDiablo3Decomp at `15034faa724ae1c5cc39187f6e4d813f17c122de`, Switch 2.7.7.92380. Paths below start at `src/X/Server/`. The tree has 135 tracked C++ source files. This first pass follows selected calls in the normal update path and admission flow. It does not establish full link dependencies, runtime timing or desktop protocol equivalence.
 
+The [hybrid compile survey](HYBRID.md) uses the newer dev revision ad7c5447. Line references below remain pinned to the earlier snapshot.
+
 ## From a scheduled update to output
 
 | Source anchor | Observed dependency | D3Sanctuary design |

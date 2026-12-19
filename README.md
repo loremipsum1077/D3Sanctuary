@@ -15,4 +15,6 @@ The walk scenario drives a simulated player around a wall and checks five reject
 
 The [management CLI](docs/MANAGEMENT.md) builds independently and runs a synthetic process for launcher development. It opens no game endpoint. D3TownPortal will live in a separate repository.
 
-Read the [implementation plan](docs/PLAN.md) and [privacy rules](AGENTS.md). NSDiablo3Decomp is the behavior reference. NSD3Recomp is optional for comparison. Neither is required to build or run D3Sanctuary. This repository contains no game files.
+The optional [hybrid headless probe](docs/HYBRID.md) compiles two server files directly from a local NSDiablo3Decomp checkout. The default build remains independent. No target requires NSD3Recomp.
+
+Read the [implementation plan](docs/PLAN.md) and [privacy rules](AGENTS.md). This repository contains no game files.

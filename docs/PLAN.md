@@ -11,7 +11,11 @@ The first playable milestone is one disposable guest entering a private world, m
 | D3Sanctuary | Own the C++ simulation, data interfaces, session handling, persistence and [management CLI](MANAGEMENT.md). Build and test with synthetic inputs in a standalone checkout. |
 | D3TownPortal | Separate launcher. Manage installation and processes through the CLI. Enable Play only for a verified client and ready world. |
 
-Neither sibling repository is a build, installation or runtime requirement. Follow [repository rules](../AGENTS.md). Keep recovered code, generated bindings, private data and Recomp implementation out of this tree.
+The default build stays independent. The optional [hybrid probe](HYBRID.md) compiles selected server files directly from a local Decomp checkout. No target requires Recomp. Follow [repository rules](../AGENTS.md). Keep recovered code, generated bindings, private data and Recomp implementation out of this tree.
+
+## Hybrid integration track
+
+The first Windows probe linked encounter state and network lifecycle code to a synthetic world. Next isolate timer ownership, allocation and clock services. Require a registered callback to fire at the expected tick, cancellation before dispatch and clean shutdown. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior before using it in a larger simulation.
 
 ## Delivery sequence
 
