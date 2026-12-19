@@ -23,7 +23,14 @@
 //
 // Usage:
 //   d3-local-launch.exe --server 127.0.0.1 [--exe "<path to Diablo III64.exe>"]
+//                       [--guard [<loopback_guard.dll>]]
 //                       [--allow-missing-redirect] [-- <extra client flags>]
+//
+// --guard injects loopback_guard.dll into the client (default: next to this
+// launcher). The guard redirects *.battle.net to 127.0.0.1 and refuses any
+// non-loopback connect() from inside the client, so no hosts-file edit and no
+// firewall rule - and therefore no administrator rights - are needed for a run.
+// Without --guard the launcher still requires a hosts redirect to loopback.
 //
 // --allow-missing-redirect only drops the DNS gate when every login hostname
 // fails to resolve at all (fully offline); it never allows a real address.
@@ -40,6 +47,7 @@
 #include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "psapi.lib")
 
 // Login hostnames the retail client connects to. Redirecting these (e.g. via
 // the Windows hosts file) to 127.0.0.1 is how our test server receives the
@@ -119,9 +127,17 @@ static bool host_is_loopback_only(const char *host, bool *any) {
     return ok;
 }
 
-// Hard safety gate: refuse to run unless the client's login hostnames point at
-// loopback, so a patched client can never reach the real service.
-static void require_loopback_only(const char *server, bool allow_missing) {
+// Hard safety gate: make sure the client can only reach loopback. Two ways
+// satisfy it:
+//   * a hosts redirect of the login hostnames to 127.0.0.1 (the older path), or
+//   * the in-process loopback guard DLL (`guard_active`), which redirects
+//     *.battle.net to 127.0.0.1 and refuses any non-loopback connect() from
+//     inside the client itself - no hosts file or firewall change needed.
+// With the guard active the login hostnames may still resolve to their real
+// addresses system-wide; that is fine, because the guard overrides resolution
+// and blocks non-loopback connects within the process we launch.
+static void require_loopback_only(const char *server, bool allow_missing,
+                                  bool guard_active) {
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) fail("WSAStartup failed");
 
@@ -134,6 +150,13 @@ static void require_loopback_only(const char *server, bool allow_missing) {
         ExitProcess(2);
     }
 
+    if (guard_active) {
+        // The guard enforces loopback-only inside the client; the system-wide
+        // resolution of the login hostnames no longer gates the launch.
+        WSACleanup();
+        return;
+    }
+
     bool any_real = false;
     bool any_resolved = false;
     for (const char *h : kLoginHosts) {
@@ -143,8 +166,8 @@ static void require_loopback_only(const char *server, bool allow_missing) {
         if (resolved && !lb) {
             fprintf(stderr,
                     "d3-local-launch: '%s' resolves to a NON-loopback address. "
-                    "The client could reach the real service. Refusing. "
-                    "Add a hosts redirect to 127.0.0.1 first.\n",
+                    "The client could reach the real service. Refusing. Add a "
+                    "hosts redirect to 127.0.0.1, or run with --guard.\n",
                     h);
             any_real = true;
         }
@@ -155,10 +178,60 @@ static void require_loopback_only(const char *server, bool allow_missing) {
     if (!any_resolved && !allow_missing) {
         fprintf(stderr,
                 "d3-local-launch: none of the login hostnames resolve. Expected "
-                "a hosts redirect to 127.0.0.1. Pass --allow-missing-redirect to "
-                "run fully offline anyway.\n");
+                "a hosts redirect to 127.0.0.1, or pass --guard. Pass "
+                "--allow-missing-redirect to run fully offline anyway.\n");
         ExitProcess(2);
     }
+}
+
+// Inject our loopback guard DLL into the launched client by having it call
+// LoadLibraryW on our DLL path. Runs after the process has started so the loader
+// is initialised. Returns true once the module is present in the target.
+static bool inject_guard(HANDLE proc, const char *dll_path) {
+    wchar_t wpath[MAX_PATH];
+    int wl = MultiByteToWideChar(CP_ACP, 0, dll_path, -1, wpath, MAX_PATH);
+    if (wl <= 0) return false;
+    SIZE_T bytes = (SIZE_T)wl * sizeof(wchar_t);
+
+    void *remote =
+        VirtualAllocEx(proc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE,
+                       PAGE_READWRITE);
+    if (!remote) return false;
+    SIZE_T wrote = 0;
+    if (!WriteProcessMemory(proc, remote, wpath, bytes, &wrote) ||
+        wrote != bytes)
+        return false;
+
+    auto load =
+        reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(
+            GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+    if (!load) return false;
+
+    HANDLE th = CreateRemoteThread(proc, nullptr, 0, load, remote, 0, nullptr);
+    if (!th) return false;
+    WaitForSingleObject(th, 15000);
+    DWORD exit_code = 0;
+    GetExitCodeThread(th, &exit_code);
+    CloseHandle(th);
+    VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
+
+    // Confirm the module is actually loaded in the target (exit code is only the
+    // low 32 bits of the HMODULE on x64, so verify by name instead).
+    const char *base = strrchr(dll_path, '\\');
+    base = base ? base + 1 : dll_path;
+    HMODULE mods[1024];
+    DWORD needed = 0;
+    if (EnumProcessModulesEx(proc, mods, sizeof(mods), &needed,
+                             LIST_MODULES_ALL)) {
+        int n = (int)(needed / sizeof(HMODULE));
+        char name[MAX_PATH];
+        for (int i = 0; i < n; i++) {
+            if (GetModuleBaseNameA(proc, mods[i], name, sizeof(name)) &&
+                _stricmp(name, base) == 0)
+                return true;
+        }
+    }
+    return exit_code != 0;
 }
 
 // Read the launched process's main-image base from its PEB. Reliable even
@@ -264,6 +337,8 @@ int main(int argc, char **argv) {
     std::string exe = kDefaultExe;
     std::string server;
     bool allow_missing = false;
+    bool use_guard = false;
+    std::string guard_dll;
     std::string extra;
 
     for (int i = 1; i < argc; i++) {
@@ -271,6 +346,10 @@ int main(int argc, char **argv) {
         if (a == "--server" && i + 1 < argc) server = argv[++i];
         else if (a == "--exe" && i + 1 < argc) exe = argv[++i];
         else if (a == "--allow-missing-redirect") allow_missing = true;
+        else if (a == "--guard") {
+            use_guard = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') guard_dll = argv[++i];
+        }
         else if (a == "--") { while (++i < argc) { extra += " "; extra += argv[i]; } }
         else { fprintf(stderr, "d3-local-launch: unknown argument '%s'\n", a.c_str()); return 1; }
     }
@@ -279,7 +358,24 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    require_loopback_only(server.c_str(), allow_missing);
+    // Default the guard DLL to loopback_guard.dll sitting next to this launcher.
+    if (use_guard && guard_dll.empty()) {
+        char self[MAX_PATH];
+        DWORD n = GetModuleFileNameA(nullptr, self, sizeof(self));
+        std::string s(self, n);
+        size_t slash = s.find_last_of("\\/");
+        guard_dll = (slash == std::string::npos ? std::string()
+                                                : s.substr(0, slash + 1)) +
+                    "loopback_guard.dll";
+    }
+    if (use_guard && GetFileAttributesA(guard_dll.c_str()) ==
+                         INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "d3-local-launch: guard DLL not found: %s\n",
+                guard_dll.c_str());
+        return 1;
+    }
+
+    require_loopback_only(server.c_str(), allow_missing, use_guard);
 
     std::string cmd = "\"" + exe + "\" -launch" + extra;
     std::vector<char> cmdbuf(cmd.begin(), cmd.end());
@@ -322,7 +418,22 @@ int main(int argc, char **argv) {
     printf("d3-local-launch: for the local test server at %s only.\n",
            server.c_str());
 
+    // Let the process initialise its loader, then inject the loopback guard so
+    // it is in place well before the client makes any network call. The cert
+    // relaxation above was already applied while the process was suspended.
     ResumeThread(pi.hThread);
+    if (use_guard) {
+        Sleep(150);
+        if (inject_guard(pi.hProcess, guard_dll.c_str())) {
+            printf("d3-local-launch: loopback guard installed (%s).\n",
+                   guard_dll.c_str());
+            printf("d3-local-launch: client can only reach loopback; no hosts or "
+                   "firewall change needed.\n");
+        } else {
+            TerminateProcess(pi.hProcess, 1);
+            fail("could not install loopback guard; refusing to run unguarded");
+        }
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return 0;
