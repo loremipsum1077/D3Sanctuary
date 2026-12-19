@@ -1,0 +1,149 @@
+"""Link every recovered unit into one private executable. Stub what is missing.
+
+Objects are cached in the ignored build directory. The stub assembly, object
+files and logs are derived from the local checkout. Never commit them."""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+from desktop_overlay import desktop_flags
+from link_inventory import inventory
+from link_stubs import classify, generate
+from placement_sources import prepare_placement
+
+HERE = Path(__file__).resolve().parent
+CORE = ("X/Server", "X/Common", "X/Sigma", "BlizzardCore")
+CONTRIB = "Contrib/Contrib/"
+# Third-party and generated sources that the checkout already carries. 
+LIBRARIES = {
+    "protobuf": (CONTRIB + "BlizzardProtoBuf", "X/Common/Protobuf"),
+    "blz": (CONTRIB + "blz/src",),
+    "lua": (CONTRIB + "lua/src",),
+    "zlib": (CONTRIB + "Zlib",),
+    "pcre": (CONTRIB + "PCRE",),
+    "domino": (CONTRIB + "Domino",),
+}
+LIBRARY_FLAGS = {"pcre": ["/DHAVE_CONFIG_H"],
+                 "protobuf": ["/DNDEBUG", "/clang:-funsigned-char"]}
+HOST = ("desktop_clock.cpp",)
+SYSTEM = ("kernel32.lib", "synchronization.lib")
+
+
+def sources(src):
+    """Map every source to its extra flags. Keep the original units separate."""
+    core = [path for folder in CORE for path in sorted((src / folder).rglob("*.cpp"))]
+    libraries = {}
+    for name, folders in LIBRARIES.items():
+        for folder in folders:
+            for path in sorted((src / folder).rglob("*.c*")):
+                if path.suffix in (".c", ".cc", ".cpp"):
+                    libraries[path] = LIBRARY_FLAGS.get(name, [])
+    return core, libraries
+
+
+def fingerprint(src, flags, scratch):
+    """Any changed header, flag or substitution discards the cached objects."""
+    digest = hashlib.sha256("\0".join(map(str, flags)).encode())
+    for folder in ("X", "BlizzardCore", "Contrib/Contrib", "NintendoSDK"):
+        for path in sorted((src / folder).rglob("*")):
+            if path.suffix in (".h", ".inc", ".hpp", ".inl") and path.is_file():
+                stat = path.stat()
+                digest.update(f"{path.relative_to(src)}:{stat.st_mtime_ns}:{stat.st_size}\n".encode())
+    for path in sorted(scratch.glob("overlay_*")) + sorted((HERE / "desktop").rglob("*")):
+        if path.is_file():
+            digest.update(path.name.encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def compile_cached(flags, jobs, work, root):
+    """Compile {source: extra flags} into named objects. Return objects and first errors."""
+    def build(item):
+        path, extra = item
+        name = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+        obj = work / (hashlib.sha256(name.encode()).hexdigest()[:16] + ".obj")
+        if obj.is_file() and obj.stat().st_mtime_ns > path.stat().st_mtime_ns:
+            return name, obj, None
+        result = subprocess.run([*flags, *extra, "/clang:-ferror-limit=1", "/Fo" + str(obj), str(path)],
+                                cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if not result.returncode:
+            return name, obj, None
+        obj.unlink(missing_ok=True)
+        lines = result.stdout.decode(errors="replace").splitlines()
+        error = next((line.partition("error: ")[2] for line in lines if "error: " in line), "unknown")
+        return name, obj, error.replace(str(root), "src")
+
+    objects, failures = {}, {}
+    with ThreadPoolExecutor(4) as workers:
+        for name, obj, error in workers.map(build, jobs.items()):
+            if error:
+                failures[name] = error
+            else:
+                objects[obj.name] = name
+    return objects, failures
+
+
+def link(work, objects, output):
+    response = work / "objects.rsp"
+    response.write_text("\n".join(objects), encoding="ascii")
+    return subprocess.run(["link.exe", "/nologo", "/opt:noref", "/incremental:no", "/subsystem:console",
+                           "/stack:8388608", "/debug:full", "/map:" + output + ".map", "/out:" + output,
+                           "@" + response.name, *SYSTEM],
+                          cwd=work, env={**os.environ, "VSLANG": "1033"},
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def unresolved(work, objects):
+    """Return the readable inventory for one diagnostic link."""
+    result = link(work, objects, "inventory.exe")
+    if not result.returncode:
+        return {"unresolved": 0, "families": {}, "symbols": {}}
+    return inventory(result.stdout.decode(errors="replace"), objects)
+
+
+def build_full(flags, src, simde, output):
+    work = output / "full"
+    work.mkdir(parents=True, exist_ok=True)
+    for stale in work.glob("overlay_*"):
+        stale.unlink()
+    prepare_placement(src, work)
+    flags = [*flags, "/DPCRE_STATIC", "/I", str(work), "/I", str(HERE),
+             *desktop_flags(src, work, simde, True, whole=True)]
+    stamp, current = work / "stamp.txt", fingerprint(src, flags, work)
+    if not stamp.is_file() or stamp.read_text() != current:
+        for obj in work.glob("*.obj"):
+            obj.unlink()
+        stamp.write_text(current)
+
+    core, libraries = sources(src)
+    units, failed = compile_cached(flags, dict.fromkeys(core, []), work, src)
+    if failed:
+        raise ValueError(f"Recovered units failed to compile: {failed}")
+    extra, skipped = compile_cached(flags, libraries, work, src)
+    hosts = [HERE / name for name in HOST] + sorted(HERE.glob("full_*.cpp"))
+    for path in hosts:  # The host changes often and depends on local headers.
+        (work / (hashlib.sha256(path.name.encode()).hexdigest()[:16] + ".obj")).unlink(missing_ok=True)
+    host, failed = compile_cached(flags, dict.fromkeys(hosts, []), work, src)
+    if failed:
+        raise ValueError(f"Desktop host failed to compile: {failed}")
+    report = {"units": len(units), "library_units": len(extra), "library_failures": skipped}
+
+    missing = unresolved(work, {**units, **extra, **host})["symbols"]
+    missing.pop("d3_stub_data", None)  # The generated file defines its own table.
+    names = {symbol: entry["name"] for symbol, entry in missing.items()}
+    kinds = {symbol: classify(symbol, name) for symbol, name in names.items()}
+    (work / "stubs.s").write_text(generate(names), encoding="ascii")
+    subprocess.run([*flags[:3], "/nologo", "/c", "/Fostubs.obj", "stubs.s"], cwd=work, check=True)
+    executable = "d3_full_server.exe"
+    result = link(work, {**units, **extra, **host, "stubs.obj": "stubs"}, executable)
+    if result.returncode:
+        raise ValueError("Full link failed:\n" + result.stdout.decode(errors="replace")[:4000])
+    report["stubs"] = {symbol: {**entry, "kind": kinds[symbol]} for symbol, entry in missing.items()}
+    (output / "full-link.json").write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    count = list(kinds.values()).count
+    print(f"full: linked units={len(units)} library_units={len(extra)} library_failures={len(skipped)} "
+          f"unresolved=0 stubs={len(kinds)} code={count('code')} data={count('data')} "
+          f"imports={count('import')}", flush=True)
+    return work / executable

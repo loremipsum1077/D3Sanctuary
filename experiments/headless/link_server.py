@@ -138,6 +138,7 @@ def main():
     parser.add_argument("--binary", default="clang-cl")
     parser.add_argument("--inventory", action="store_true", help="also measure all server objects")
     parser.add_argument("--bulk", action="store_true", help="include inventory and try Common, Sigma and BlizzardCore")
+    parser.add_argument("--full", action="store_true", help="link every unit with generated stubs instead")
     args = parser.parse_args()
     src = args.checkout.resolve() / "src"
     server = src / "X/Server"
@@ -149,6 +150,10 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     flags = [compiler, "--driver-mode=cl", "--target=x86_64-pc-windows-msvc",
              "/nologo", "/w", "/std:c++17", "/EHsc", "/c", "/Gy", "/Gw", "/I", str(src)]
+    if args.full:
+        from link_full import build_full
+        build_full(flags, src, args.simde, OUTPUT)
+        return
     with tempfile.TemporaryDirectory() as scratch:
         prepare_placement(src, scratch)
         sources = [server / unit for unit in UNITS]

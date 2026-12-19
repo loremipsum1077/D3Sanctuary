@@ -46,11 +46,35 @@ def adapt_source(relative, data):
     return updated
 
 
+def widen_libraries(src, overlay_file):
+    """Keep 64-bit counters in the C libraries that the server links whole."""
+    contrib = src / "Contrib/Contrib"
+    paths = [path for folder in ("Zlib", "PCRE") for path in sorted((contrib / folder).iterdir())
+             if path.suffix in (".c", ".h") and path.name != "zconf.h"]
+    paths += [contrib / "blz/src/string.cpp", contrib / "blz/src/format.cpp"]
+    for path in paths:
+        data = path.read_text(encoding="utf-8")
+        wide = re.sub(r"(?<!long )\blong\b(?! long| double)", "long long", data)
+        if wide != data:
+            overlay_file(path.relative_to(src).as_posix(), wide.encode())
+    # Callers use both widths. Forward the 32-bit spelling to the 64-bit body.
+    header = BLZ + "format.h"
+    data = (src / header).read_text(encoding="utf-8")
+    for sign in ("", "unsigned "):
+        line = f"int to_string(char* dst, size_t count, const int_fmt& fmt, {sign}long n);"
+        if len(re.findall("^" + re.escape(line), data, re.MULTILINE)) != 1:
+            raise ValueError("Review the integer formatting overloads")
+        data = re.sub("^" + re.escape(line), line.replace("long n", "long long n") + "\ninline " +
+                      line[:-1] + f" {{ return to_string(dst, count, fmt, static_cast<{sign}long long>(n)); }}",
+                      data, flags=re.MULTILINE)
+    overlay_file(header, data.encode())
+
+
 PORTS = ("LuaScript/ScriptEventParams.cpp", "LuaScript/LuaScriptInterface_wrap.cpp",
          "System/SNephalemRift.cpp")
 
 
-def desktop_flags(src, scratch, simde, port, *, offline=False):
+def desktop_flags(src, scratch, simde, port, *, offline=False, whole=False):
     roots = []
 
     def overlay_file(relative, data):
@@ -97,6 +121,17 @@ def desktop_flags(src, scratch, simde, port, *, offline=False):
                 raise ValueError(f"Review desktop group binding for {kind}")
             binding = f'#include "desktop_group.hpp"\nextern DesktopGroup * gptGroupDef{kind};'
             overlay_file(header, data.replace(declaration, binding).encode())
+    if whole:
+        widen_libraries(src, overlay_file)
+        # The console entry file replaces the C allocator. Keep the functions
+        # under other names and leave malloc to the Windows runtime.
+        relative = "X/Common/Shell/MainNX64.cpp"
+        data = (src / relative).read_text(encoding="utf-8")
+        for name in ("malloc", "free", "calloc", "realloc", "aligned_alloc"):
+            data, count = re.subn(rf'(extern "C" void \*? ?){name}(\([^;{{]*\{{)', rf"\1console_{name}\2", data)
+            if count != 1:
+                raise ValueError(f"Review the console allocator entry point {name}")
+        overlay_file(relative, data.encode())
     if port:
         from desktop_layouts import adapt_layouts
         adapt_layouts(src, overlay_file)
