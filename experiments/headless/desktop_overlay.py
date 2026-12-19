@@ -132,6 +132,19 @@ def desktop_flags(src, scratch, simde, port, *, offline=False, whole=False):
             if count != 1:
                 raise ValueError(f"Review the console allocator entry point {name}")
         overlay_file(relative, data.encode())
+        # The graphics device normally supplies this heap. Use the ordinary one.
+        relative = "X/Sigma/Memory/SigmaMemory.cpp"
+        data = (src / relative).read_text(encoding="utf-8")
+        line = "gptSecondaryDefinitionsMemoryHeap = NULL;"
+        if data.count(line) != 1:
+            raise ValueError("Review the secondary definition heap")
+        overlay_file(relative, data.replace(line, line.replace("NULL", "gptMainDefinitionsMemoryHeap")).encode())
+        for unit in ("Definitions/UIDialogDefinition.h", "Definitions/UIDialogDefinition.cpp",
+                     "UserInterface/UI.h", "UserInterface/UIID.h",
+                     "UserInterface/Controls/UIControlControl.h"):
+            relative = "X/Client/" + unit
+            data = (src / relative).read_text(encoding="utf-8")
+            overlay_file(relative, re.sub(r"\bunsigned long\b(?! long)", "uint64", data).encode())
     if port:
         from desktop_layouts import adapt_layouts
         adapt_layouts(src, overlay_file)

@@ -17,6 +17,14 @@ from placement_sources import prepare_placement
 HERE = Path(__file__).resolve().parent
 CORE = ("X/Server", "X/Common", "X/Sigma", "BlizzardCore")
 CONTRIB = "Contrib/Contrib/"
+# The application startup table registers every definition group, so a server
+# needs these original client units too.
+CLIENT = ("X/Client/Definitions/*.cpp", "X/Client/Prefetch.cpp", "X/Client/SNOPreload.cpp",
+          "X/Client/SNOManager.cpp",
+          # Type descriptors and constants that the definition groups refer to.
+          "X/Client/InterpolationScalar.cpp", "X/Client/InterpolationTrack.cpp",
+          "X/Client/Gfx/GfxCommon.cpp", "X/Client/Gfx/GfxMaterial.cpp",
+          "X/Client/Physics/DominoPolytope.cpp", "X/Client/UserInterface/UIID.cpp")
 # Third-party and generated sources that the checkout already carries. 
 LIBRARIES = {
     "protobuf": (CONTRIB + "BlizzardProtoBuf", "X/Common/Protobuf"),
@@ -41,7 +49,8 @@ def sources(src):
             for path in sorted((src / folder).rglob("*.c*")):
                 if path.suffix in (".c", ".cc", ".cpp"):
                     libraries[path] = LIBRARY_FLAGS.get(name, [])
-    return core, libraries
+    client = [path for pattern in CLIENT for path in sorted(src.glob(pattern))]
+    return core, client, libraries
 
 
 def fingerprint(src, flags, scratch):
@@ -117,10 +126,14 @@ def build_full(flags, src, simde, output):
             obj.unlink()
         stamp.write_text(current)
 
-    core, libraries = sources(src)
+    core, client, libraries = sources(src)
     units, failed = compile_cached(flags, dict.fromkeys(core, []), work, src)
     if failed:
         raise ValueError(f"Recovered units failed to compile: {failed}")
+    shared, failed = compile_cached(flags, dict.fromkeys(client, []), work, src)
+    if failed:
+        raise ValueError(f"Definition units failed to compile: {failed}")
+    units.update(shared)
     extra, skipped = compile_cached(flags, libraries, work, src)
     hosts = [HERE / name for name in HOST] + sorted(HERE.glob("full_*.cpp"))
     for path in hosts:  # The host changes often and depends on local headers.
@@ -128,7 +141,7 @@ def build_full(flags, src, simde, output):
     host, failed = compile_cached(flags, dict.fromkeys(hosts, []), work, src)
     if failed:
         raise ValueError(f"Desktop host failed to compile: {failed}")
-    report = {"units": len(units), "library_units": len(extra), "library_failures": skipped}
+    report = {"units": len(core), "client_units": len(shared), "library_units": len(extra), "library_failures": skipped}
 
     missing = unresolved(work, {**units, **extra, **host})["symbols"]
     missing.pop("d3_stub_data", None)  # The generated file defines its own table.
@@ -143,7 +156,7 @@ def build_full(flags, src, simde, output):
     report["stubs"] = {symbol: {**entry, "kind": kinds[symbol]} for symbol, entry in missing.items()}
     (output / "full-link.json").write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
     count = list(kinds.values()).count
-    print(f"full: linked units={len(units)} library_units={len(extra)} library_failures={len(skipped)} "
+    print(f"full: linked units={len(core)} client_units={len(shared)} library_units={len(extra)} library_failures={len(skipped)} "
           f"unresolved=0 stubs={len(kinds)} code={count('code')} data={count('data')} "
           f"imports={count('import')}", flush=True)
     return work / executable
