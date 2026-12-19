@@ -17,4 +17,13 @@ if(BUILD_TESTING)
   add_executable(bgs_tests test_bgs.cpp)
   target_compile_features(bgs_tests PUBLIC cxx_std_17)
   add_test(NAME bgs COMMAND bgs_tests)
+
+  # Drives the real TLS -> WebSocket -> Connect path with a synthetic client.
+  # Skips itself if openssl is unavailable to make a test certificate.
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_FOUND)
+    add_test(NAME bgs_tls COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/test_tls_front.py" $<TARGET_FILE:bgs_server>)
+    set_tests_properties(bgs_tls PROPERTIES TIMEOUT 40)
+  endif()
 endif()

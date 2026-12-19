@@ -1,0 +1,9 @@
+# Build artifacts and runtime-generated TLS material (never commit certs/keys).
+build/
+*.exe
+*.obj
+*.pem
+*.key
+.tls/
+srv.log
+__pycache__/
