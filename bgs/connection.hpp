@@ -144,7 +144,7 @@ private:
         resp.server_id.epoch = static_cast<uint32_t>(std::time(nullptr));
         resp.client_id.label = ++client_counter_;
         resp.client_id.epoch = resp.server_id.epoch;
-        resp.server_time = resp.server_id.epoch;
+        resp.server_time = static_cast<uint64_t>(resp.server_id.epoch) * 1000ULL;
         return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
     }
 

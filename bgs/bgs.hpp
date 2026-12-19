@@ -114,29 +114,42 @@ inline std::vector<uint8_t> build_response(const Header &request,
     return build_message(h, body);
 }
 
-// --- bgs.protocol.ProcessId { fixed32 label = 1; fixed32 epoch = 2; } ---
+// --- bgs.protocol.ProcessId { uint32 label = 1; uint32 epoch = 2; } ---
+// Both fields are plain varints (not fixed32); the client's parser rejects the
+// message otherwise.
 struct ProcessId {
     uint32_t label = 0;
     uint32_t epoch = 0;
     std::vector<uint8_t> serialize() const {
         ProtoWriter w;
-        w.fixed32_field(1, label);
-        w.fixed32_field(2, epoch);
+        w.varint_field(1, label);
+        w.varint_field(2, epoch);
         return w.take();
     }
 };
 
-// --- bgs.protocol.connection.v1.ConnectResponse (minimal) ---
-// server_id (1), client_id (2), bind_result (3), server_time (4).
+// --- bgs.protocol.connection.v1.ConnectResponse ---
+//   ProcessId server_id        = 1;  (required)
+//   ProcessId client_id        = 2;
+//   uint32    bind_result      = 3;
+//   BindResponse bind_response = 4;  (a message: do not put a scalar here)
+//   ...                        = 5;
+//   uint64    server_time      = 6;
+//   bool      use_bindless_rpc = 7;
+// The field numbers and types follow the public Battle.net RPC design. The client
+// uses bindless RPC (it addresses services by hash), so we confirm that and return
+// our server id and time; we bind no services.
 struct ConnectResponse {
     ProcessId server_id;
     ProcessId client_id;
-    uint32_t server_time = 0; // unix seconds
+    uint64_t server_time = 0; // milliseconds since the Unix epoch
+    bool use_bindless_rpc = true;
     std::vector<uint8_t> serialize() const {
         ProtoWriter w;
         w.message_field(1, server_id.serialize());
         w.message_field(2, client_id.serialize());
-        w.fixed32_field(4, server_time);
+        w.varint_field(6, server_time);
+        w.varint_field(7, use_bindless_rpc ? 1 : 0);
         return w.take();
     }
 };

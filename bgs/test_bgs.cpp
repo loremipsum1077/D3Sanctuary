@@ -98,15 +98,27 @@ int main() {
         CHECK(m.header.service_id == kResponseServiceId);
         CHECK(m.header.token == 42);
         CHECK(m.header.status.has_value() && m.header.status.value() == 0);
-        // body should hold the ConnectResponse; spot-check server_time (field 4).
+        // body should hold the ConnectResponse; spot-check server_time (field 6,
+        // varint) and that server_id (field 1) is a sub-message with varint fields.
         ProtoReader r(m.body);
-        uint32_t server_time = 0;
+        uint64_t server_time = 0;
+        bool saw_server_id = false, saw_bindless = false;
         while (!r.done()) {
             WireType wt; uint32_t f = r.tag(wt);
-            if (f == 4 && wt == WireType::Fixed32) server_time = r.fixed32();
-            else r.skip(wt);
+            if (f == 6 && wt == WireType::Varint) server_time = r.varint();
+            else if (f == 7 && wt == WireType::Varint) { saw_bindless = r.varint() == 1; }
+            else if (f == 1 && wt == WireType::Bytes) {
+                auto sub = r.bytes();
+                ProtoReader sr(sub);
+                WireType swt; uint32_t sf = sr.tag(swt);
+                CHECK(sf == 1 && swt == WireType::Varint); // label is a varint
+                CHECK(sr.varint() == 1);
+                saw_server_id = true;
+            } else r.skip(wt);
         }
         CHECK(server_time == 1234);
+        CHECK(saw_server_id);
+        CHECK(saw_bindless);
     }
 
     // --- end to end: a Session handles the upgrade and answers Connect ---
@@ -149,6 +161,48 @@ int main() {
         for (auto &l : seen)
             if (l.find("ConnectionService.Connect") != std::string::npos) logged_connect = true;
         CHECK(logged_connect);
+    }
+
+    // --- the exact bytes a real client sent: Connect header + ConnectRequest ---
+    // Captured on a loopback test from the retail client. Header: service_id=0,
+    // method_id=1, token=0, service_hash=0x65446991. Body is the client's
+    // ConnectRequest (client info + use_bindless_rpc=true). No game data: just the
+    // opening handshake of the public RPC. We must answer it, not drop it.
+    {
+        Session s;
+        bool logged_connect = false;
+        s.log = [&](const std::string &m) {
+            if (m.find("ConnectionService.Connect") != std::string::npos) logged_connect = true;
+        };
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Protocol: v1.rpc.battle.net\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+
+        // [2-byte header length][header][body], exactly as captured.
+        auto real = hex("000b" "0800100118005d91694465"
+                        "180120002a370a0b42475320432b2b2053444b120d0806100518012205"
+                        "362e352e311a190803100e18022211332e31342e322d3835613237636465"
+                        "6330");
+        // sanity: our parser reads the captured header the way the client meant it
+        Message cm = parse_message(real);
+        CHECK(cm.header.service_id == 0);
+        CHECK(cm.header.method_id == 1);
+        CHECK(cm.header.service_hash.has_value() &&
+              cm.header.service_hash.value() == service_hash::kConnection);
+
+        auto frame = client_frame(ws::Binary, real);
+        auto reply = s.feed(frame.data(), frame.size());
+        CHECK(!reply.empty());
+        ws::Frame rf; size_t used = 0;
+        CHECK(ws::decode(reply, rf, used));
+        CHECK(rf.opcode == ws::Binary);
+        Message rm = parse_message(rf.payload);
+        CHECK(rm.header.service_id == kResponseServiceId);
+        CHECK(rm.header.token == 0); // echoes the captured token
+        CHECK(logged_connect);
+        CHECK(!s.closed());
     }
 
     // --- an unknown service is logged and gets an empty OK ---
