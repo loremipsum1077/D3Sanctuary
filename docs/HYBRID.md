@@ -231,7 +231,68 @@ The bulk passes reuse whole objects and omit partial providers, offline class su
 
 Compared with Common and Sigma alone, BlizzardCore satisfied 125 references and introduced 50. The [timing adapter](../experiments/headless/desktop_clock.cpp) supplies a monotonic nanosecond clock, its frequency, conversion to a time span and thread sleep. The executable checks elapsed time and the recovered CPU timing query. Simulation time still advances deterministically. Remaining families include 256 classified as D3, 105 Nintendo, 56 Lua and 16 protobuf. These labels are heuristics. Review the actual providers before allocating platform work.
 
-The small executable remains the runtime test. The bulk link is diagnostic and cannot run until all references are satisfied. Keep `build/desktop/bulk-compile.json`, `inventory-bulk.json` `inventory-core.json` and `inventory-clock.json` local. They list compilation failures and the remaining symbols for the shared and BlizzardCore passes. A resolved symbol alone does not establish compatible layouts or correct behavior.
+The small executable remains the quick runtime test. The bulk link is diagnostic. See the [full link](#full-link-and-first-boot) for the version that runs. Keep `build/desktop/bulk-compile.json`, `inventory-bulk.json` `inventory-core.json` and `inventory-clock.json` local. They list compilation failures and the remaining symbols for the shared and BlizzardCore passes. A resolved symbol alone does not establish compatible layouts or correct behavior.
+
+## Full link and first boot
+
+`--full` links all 431 recovered units into one executable with the original definition readers, the recovered library sources and a small set of desktop services. Run it in the same developer shell.
+
+```powershell
+python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --full
+./build/desktop/full/d3_full_server.exe <game data folder>
+```
+
+The folder can also come from `D3_GAME_DATA`. It is the console 2.7.7 data layout with a `CPKs` folder, extracted from your own copy. It is opened read-only. Without it the program stops cleanly with exit code 4 when it needs the archives. No window opens and the host makes no socket calls. Keep the executable, the report and the logs in ignored build storage.
+
+### How missing symbols are handled
+
+The linker reports what is missing and [the stub generator](../experiments/headless/link_stubs.py) writes a source file into the build directory. The generated file is never committed. Every missing symbol falls into one of four groups.
+
+| Group | Count | Behavior |
+|---|---:|---|
+| Forwarded | 13 | The function exists, but its declaration differs in return type or class spelling. The console ABI ignores that and the Windows one does not. The call goes to the real function. |
+| Absent | 85 | Rendering, sound, menu and console party services in a [reviewed list](../experiments/headless/server_absent.txt). The body is empty and returns zero. |
+| Stub | 255 | Logs `unimplemented: <name>` with a call stack, then aborts. |
+| Zeroed data | 8 | Zero-initialized and listed at startup. |
+
+The link finishes with **0** unresolved symbols. The bulk inventory above had 867. Linking extra original units removed most of the difference. Set `D3_STUB_SKIP=1` to continue past stubs for a survey. A run with that setting is not a valid test result.
+
+### What runs
+
+The original startup completes. All startup subsystems initialize, the archives and hotfix patches load and the in-memory listener starts. One game is created and the application's own server thread updates it. The starting world is generated from the game data with 289 scenes. Markers then create about 2,477 actors, including monsters with rolled loot. The run continues for 120 ticks after the world appears, then disposes the game and stops the listener. Six repeated runs passed without reaching a stub. The actor count varied between 2,476 and 2,478.
+
+Three host choices affect what this proves.
+
+- Scenes normally sleep until a player is near. The host sets the original game option that keeps every scene awake, because nobody can join yet.
+- Preload lists skip fonts, textures, sounds, shaders and other kinds that only a client reads.
+- The host completes the queue of background loads before it creates a game. The client frame loop did this before. Fast definition locks return blank fallback data without an error while a record is still queued. The first attempts created an empty world for this reason, so the host now fails unless worlds, scenes and actors are all present.
+
+### Blockers in the order they appeared
+
+| # | Blocker | Status |
+|---:|---|---|
+| 1 | Nintendo local network address helper in a static initializer | Desktop version |
+| 2 | Console language and default locale | Fixed to en-US |
+| 3 | Secondary definition heap is null | Shares the main definition heap |
+| 4 | Console network interface and address helpers | Reports no interface |
+| 5 | Process sleep, account and save-data services | Desktop sleep, no user |
+| 6 | Null type descriptors for client definition groups | Original definition units linked |
+| 7 | Game archives | Read from the supplied folder |
+| 8 | Client network statistics, image collections and game records | Original unit or empty record |
+| 9 | Sound bank and UI setup during preload | Absent |
+| 10 | Console party calls, network timestamp and pending connections | Absent, local clock, none pending |
+| 11 | Host and server thread updating the same game | Host takes the original lock |
+| 12 | Background loads never complete | Host advances the queue |
+| 13 | Blank act definition and empty world | Host waits for preload |
+| 14 | Appearance buffers, streamed sounds and fonts in the full preload | Absent or skipped |
+| 15 | Online item blacklist and controller query while spawning | Absent |
+
+### Next to implement
+
+1. **A connection source.** `Console::Online::GameGetServerPendingConnection` is where the original listener asks for new connections. It currently returns nothing. A loopback transport plugs in here.
+2. **Player admission.** No player has joined, so the code for joining, hero loading, movement and replication has not run. Expect new stubs there. Use a synthetic hero.
+3. **More than one game.** `SGameManager::MAX_SGAMES` is 1 in this source. Plan for one process per game.
+4. **PC data and messages.** This boot reads console 2.7.7 data and uses console message types. Neither has been tested against a PC client.
 
 ## Remaining dependencies
 
