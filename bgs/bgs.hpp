@@ -219,13 +219,44 @@ struct CreateSessionResponse {
     }
 };
 
-// --- bgs.protocol.account.v1.GetAccountStateResponse { AccountState state = 1; } ---
-// AccountState has no required fields, so an empty one is a valid "nothing to
-// report" answer: enough to satisfy the client without inventing account data.
-struct GetAccountStateResponse {
+// --- bgs.protocol.account.v1.GameAccountHandle ---
+//   fixed32 id = 1; fixed32 program = 2; uint32 region = 3;  (all required)
+struct GameAccountHandle {
+    uint32_t id = 0;
+    uint32_t program = 0; // four-char program code, e.g. 'D3' (0x00003344)
+    uint32_t region = 1;
     std::vector<uint8_t> serialize() const {
         ProtoWriter w;
-        w.message_field(1, {}); // empty AccountState
+        w.fixed32_field(1, id);
+        w.fixed32_field(2, program);
+        w.varint_field(3, region);
+        return w.take();
+    }
+};
+
+// Program code the Diablo III client identifies itself with ("D3").
+constexpr uint32_t kProgramD3 = 0x00003344; // 'D','3' little-endian
+
+// --- bgs.protocol.account.v1.GetAccountStateResponse { AccountState state = 1; } ---
+// AccountState has no required fields. We return one game account so the client
+// knows this account owns Diablo III and can go on to load its heroes; without a
+// game account it stalls at "Retrieving Hero List". The ids are synthetic.
+struct GetAccountStateResponse {
+    std::vector<uint8_t> serialize() const {
+        GameAccountHandle d3;
+        d3.id = 1;
+        d3.program = kProgramD3;
+        d3.region = 1;
+        // GameAccountList { region = 3; handle = 4 (repeated GameAccountHandle); }
+        ProtoWriter list;
+        list.varint_field(3, 1);
+        list.message_field(4, d3.serialize());
+        // AccountState { game_accounts = 7 (repeated GameAccountList); }
+        ProtoWriter state;
+        state.message_field(7, list.take());
+        // GetAccountStateResponse { state = 1; }
+        ProtoWriter w;
+        w.message_field(1, state.take());
         return w.take();
     }
 };

@@ -151,6 +151,12 @@ private:
             return handle_create_session(msg);
         if (hash == service_hash::kAccount && msg.header.method_id == 30)
             return handle_get_account_state(msg);
+        if (hash == service_hash::kAccount && msg.header.method_id == 25) {
+            // AccountService.Subscribe -> SubscriptionUpdateResponse. An empty
+            // response (no refs) is valid; notifications, if needed, come later.
+            log("AccountService.Subscribe -> SubscriptionUpdateResponse");
+            return ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        }
         if (hash == service_hash::kConnection && msg.header.method_id == 5) {
             // ConnectionService.KeepAlive is declared NO_RESPONSE: the client sends
             // it periodically and expects nothing back. Replying (even an empty OK)
