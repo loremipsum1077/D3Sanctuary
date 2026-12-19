@@ -2,6 +2,21 @@
 
 **Decision**  Keep the retail adapter on hold. The reviewed material establishes a Blizzard-hosted play path. It leaves two independent requirements unresolved. Can the client select a local game endpoint? Can it establish an authorized session for that endpoint? A region selector alone cannot answer either question.
 
+## Live desktop targets
+
+Track the latest production releases of Windows and macOS separately. Exclude PTR and console releases. On 2026-12-18 the [Blizzard d3 manifest](https://us.version.battle.net/v2/products/d3/versions) at sequence 2938946 listed **2.8.0.99920** for US, EU, KR and TW. [BlizzTrack](https://www.blizztrack.com/view/d3) corroborated the product build. The feed distinguishes regions but has no OS column. Treat this as a shared target pending independent launcher checks on each platform.
+
+| Platform | Product target | Installed version | Local join |
+|---|---|---|---|
+| Windows | 2.8.0.99920 | Unverified | Untested |
+| macOS | 2.8.0.99920 | Unverified | Untested |
+
+Refresh before testing. Compare the intended region with the local report and launcher. If a rollout splits regions or platforms, keep separate results for each version. The 2.7.7 worker needs independent validation of message layouts and world data against each desktop release.
+
+```sh
+curl -fsS https://us.version.battle.net/v2/products/d3/versions | python3 tools/retail_version.py
+```
+
 ## Evidence
 
 | Step | Published evidence | What remains unknown |

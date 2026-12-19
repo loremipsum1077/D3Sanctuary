@@ -1,6 +1,6 @@
 # From a running world to a PC player
 
-Target the original desktop PC client first. Treat its exact build, endpoint selection, session requirements and wire format as unknown. Switch 2.7.7 identifies the simulation baseline only. A successful NSD3Recomp LAN join would establish a useful control but would leave retail PC compatibility unproven.
+Target the latest live Windows and macOS clients. Verify each installed build and treat endpoint selection, session requirements and wire format as unknown. Switch 2.7.7 identifies the simulation baseline only. A successful NSD3Recomp LAN join would establish a useful control but would leave retail PC compatibility unproven.
 
 ## First two experiments
 
@@ -13,7 +13,7 @@ Initial compatibility record, to be updated from verified evidence only
 
 | Target | Build | Endpoint and session | World | First movement |
 |---|---|---|---|---|
-| [Retail PC](PC-COMPATIBILITY.md) | Unconfirmed | No supported local handoff identified | Untested | Untested |
+| [Retail PC](PC-COMPATIBILITY.md) | Windows and macOS, live 2.8.0.99920 target | No supported local handoff identified | Untested | Untested |
 | Synthetic peer | Contract v1 proposed | Loopback planned | Untested | Untested |
 | Dedicated probe | Console 2.7.7 | Offline | Reported pass, empty | Out of scope |
 
