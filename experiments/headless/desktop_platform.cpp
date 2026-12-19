@@ -15,15 +15,15 @@
 #include "X/Server/SWorld.h"
 #include "X/Server/SGameManager.h"
 #include <cmath>
-#include <chrono>
+#include <cstdint>
 #include <new>
 
 #include "X/Common/TagMaps/Tags.h"
 #include "desktop_support.inc"
 
+int64_t desktop_ticks();
 Blizzard::Time::Nanosecond Blizzard::Time::Nanoseconds() {
-    using namespace std::chrono;
-    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+    return desktop_ticks();
 }
 Blizzard::Time::Millisecond Blizzard::Time::Milliseconds() {
     return static_cast<Millisecond>(Nanoseconds() / 1000000);

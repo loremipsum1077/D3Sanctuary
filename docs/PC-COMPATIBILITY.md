@@ -49,6 +49,22 @@ The checker looks for a Windows game executable or macOS game bundle marker, the
 
 Run `python3 tools/data_inventory.py "$D3_INSTALL"` against the same installation. On 2026-12-19 the active manifest and local CASC configuration agreed on Windows 2.8.0.99920. The reader found 16 nonempty index files and 16 nonempty data archives. It checks product, build name and the shape of root and encoding references. It emits counts and status without recording paths or identifiers. No scene has been decoded or compared.
 
+## Private PC protobuf generation
+
+Use the [PC generator](../tools/pc_protobuf.py) with the player's own Windows 2.8.0.99920 installation. Set `D3_INSTALL` locally to its root. The optional CMake target reads that variable at build time. Keep installation paths out of the CMake cache and logs.
+
+```powershell
+python -m venv build/pc-tools
+./build/pc-tools/Scripts/python.exe -m pip install -r tools/pc-requirements.txt
+cmake -S . -B build-pc-schema -DD3_PC_PROTO=ON "-DPython3_EXECUTABLE=$((Resolve-Path build/pc-tools/Scripts/python.exe).Path)"
+cmake --build build-pc-schema --target pc_protobuf --config Release
+./build/pc-tools/Scripts/python.exe -m unittest discover -s tools
+```
+
+The manifest must match the target. The tool reads the installed x64 executable as data. It selects the D3 GameMessage import graph, validates the descriptors in a private pool and generates C++ with protoc. On the local build, 18 files yielded 36 generated headers and sources under ignored `build/pc-protobuf/2.8.0.99920/`. The temporary descriptor set is discarded. Never publish bindings or the source executable.
+
+Synthetic Hero and Account saved definitions passed serialization round trips using the PC descriptors. In both, the version field is 1. Preserve each embedded field number. Do not assume a universal field offset from observations of other save formats. A synthetic descriptor test also exercises a version field numbered 103. The PC adapter must use these PC types in isolation from the recovered console classes. The generated C++ has not been compiled into the simulation. Descriptor generation does not verify the game message envelope or a live join.
+
 ## Provisional game message comparison
 
 The supplied 2026-12-19 static comparison pairs Windows 2.8.0.99920 with Switch 2.7.7 at NSDiablo3Decomp `ad7c5447`. The Windows client was read as a file and never launched. The comparison used order, descriptor names, structure sizes and field lists because Windows lacked the console message labels. No executable bytes, dumps or generated tables accompany these notes. Windows results have not been independently reproduced. There is no earlier PC build in the comparison to separate platform changes from version changes.
@@ -84,6 +100,10 @@ The original comparison estimated that about 210 of 240 shared descriptor types 
 | UIElementMessage | Maximum value 17 versus 0. |
 
 The size of `RareItemNameMessage` and one colour field in `DebugDrawPrimMessage` were not compared. Switch `Common/Networking/Network.cpp` uses `CreateFieldHash` on message descriptors for a protocol fingerprint. Layout differences may affect compatibility. The Windows fingerprint and mismatch behavior remain unverified.
+
+## Battle.net login and session handoff
+
+Track desktop sign-in, lobby readiness, game endpoint selection and world admission as separate milestones. Define the local adapter boundary with synthetic guest identities. The in-process admission tests exercise only the last step. The desktop login and lobby are unimplemented. No retail client has been redirected or launched for this work.
 
 ## Offline adapter work
 

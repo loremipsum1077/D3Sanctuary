@@ -9,6 +9,15 @@ find_package(Threads REQUIRED)
 target_link_libraries(d3sanctuary PRIVATE simulation Threads::Threads)
 install(TARGETS d3sanctuary RUNTIME DESTINATION bin)
 
+# Keep retail protocol types isolated from the console ABI and default build.
+option(D3_PC_PROTO "Enable the private Windows PC binding generator" OFF)
+if(D3_PC_PROTO)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_custom_target(pc_protobuf
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/pc_protobuf.py"
+    VERBATIM)
+endif()
+
 include(CTest)
 set(D3_DECOMP_ROOT "" CACHE PATH "Optional local NSDiablo3Decomp checkout for the headless probe")
 if(D3_DECOMP_ROOT)

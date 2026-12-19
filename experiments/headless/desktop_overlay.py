@@ -98,6 +98,8 @@ def desktop_flags(src, scratch, simde, port, *, offline=False):
             binding = f'#include "desktop_group.hpp"\nextern DesktopGroup * gptGroupDef{kind};'
             overlay_file(header, data.replace(declaration, binding).encode())
     if port:
+        from desktop_layouts import adapt_layouts
+        adapt_layouts(src, overlay_file)
         relative = "X/Sigma/TypeDescriptor/TypeExtensions.cpp"
         data = (src / relative).read_bytes()
         cast = b"GetU64(*(unsigned long *)&nDecodedVal,"

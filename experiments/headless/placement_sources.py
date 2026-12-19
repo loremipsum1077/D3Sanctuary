@@ -11,6 +11,10 @@ def prepare_placement(src, scratch):
         lines = data.split(b"\n")
         return b"".join(b"\n".join(lines[first-1:last]) + b"\n" for first, last in ranges)
 
+    timing = select("../BlizzardCore/Source/System/Time/System_Time.cpp",
+                    "dd8eff73bac51a26946e2cc146289aadc85a154c2a07d8e6030e4650295d20d5",
+                    (15, 68))
+    (Path(scratch) / "clock_types.inc").write_bytes(timing + b"}\n")
     blocks = select("Common/SNO/SNOFiles.cpp",
                     "6451947ac0f134605de2dcd9f3434035c87878a50f033e78a2a5dcb3d95ed5f4",
                     (7539, 7564))

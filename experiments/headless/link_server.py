@@ -17,7 +17,7 @@ OUTPUT = HERE.parents[1] / "build" / "desktop"
 UNITS = ("SMemoryPools.cpp", "Timers.cpp", "AI/BrainTranslate.cpp", "NoSpawnTree.cpp",
          "sub_71007d4810.cpp", "sub_71007d4d20.cpp", "AI/AIBroadcast.cpp",
          "System/EncounterTypes.cpp", "Network/SNetwork.cpp")
-HOST = ("balance_access.cpp", "tag_access.cpp", "host_heap.cpp", "desktop_platform.cpp")
+HOST = ("desktop_clock.cpp", "balance_access.cpp", "tag_access.cpp", "host_heap.cpp", "desktop_platform.cpp")
 SUPPORT = ("Common/ActorCommon.cpp",
            "Common/Actors/ActorCollision.cpp", "Sigma/DataStructures/XSphereArray.cpp",
            "Sigma/Math/Intersect.cpp",
@@ -91,7 +91,8 @@ def measure_bulk(flags, server, scratch, units, support, baseline, extended):
     (OUTPUT / "bulk-compile.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(len(objects), "shared units compiled,", len(failures), "failed", flush=True)
     shared = {k: v for k, v in objects.items() if not v.startswith("BlizzardCore/")}
-    for label, providers in (("bulk", shared), ("core", objects)):
+    clock = {obj: unit for obj, unit in support.items() if unit == "desktop_clock.cpp"}
+    for label, providers in (("bulk", shared), ("core", objects), ("clock", {**objects, **clock})):
         report = diagnostic_link(scratch, units, providers)
         original, prior, current = (set(r["symbols"]) for r in (baseline, extended, report))
         report.update(shared_units=len(providers), resolved=sorted(original - current),
@@ -152,6 +153,7 @@ def main():
         prepare_placement(src, scratch)
         sources = [server / unit for unit in UNITS]
         sources.extend(src / "X" / unit for unit in SUPPORT)
+        sources.append(src / "BlizzardCore/Source/System/Hardware/System_Hardware.cpp")
         sources.extend(HERE / unit for unit in HOST + ("definition_loader.cpp", "placement.cpp", "desktop_main.cpp"))
         paths = {path.stem + ".obj": path for path in sources}
         compile_all(flags + ["/DD3_OFFLINE_FIXTURE", "/I", str(HERE), "/I", scratch] +

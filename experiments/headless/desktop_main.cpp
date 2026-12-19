@@ -137,7 +137,9 @@ void run_ticks(ActorID owner) {
     SNetworkStop();
 }
 
+bool check_clock();
 int main() try {
+    check(check_clock(), "desktop clock");
     for (int session = 0; session < 2; ++session) {
         ThreadGlobals::InitializeForApp();
         run_session();

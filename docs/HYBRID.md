@@ -157,7 +157,7 @@ python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --inve
 ./build/desktop/d3_desktop_headless.exe
 ```
 
-The builder compiles nine complete, unedited server translation units plus twelve Common and Sigma units covering actor inheritance, collision, sphere arrays, intersections, global SNOs, actor and marker tag tables, math, timing, random selection, pools and data arrays. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
+The builder compiles nine complete, unedited server translation units plus twelve Common and Sigma units covering actor inheritance, collision, sphere arrays, intersections, global SNOs, actor and marker tag tables, math, timing, random selection, pools and data arrays. It also builds BlizzardCore System_Hardware.cpp to test the desktop clock frequency. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
 
 | Server unit | Behavior exercised |
 |---|---|
@@ -217,7 +217,7 @@ Run the following command in the same developer shell. It also runs the small de
 python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --bulk
 ```
 
-At `ad7c5447` the compiler accepted 205 of 209 Common units and all 75 Sigma units. The VFS overlay preserves pointer-width map values and 64-bit integers across the Windows data model. It redirects one 64-bit cast in TypeExtensions.cpp and supplies an alloca compatibility header. Three console I/O units fail task layout assertions. Avenger.cpp fails DemonWare virtual-base layout assertions. These checks stay enabled.
+At `ad7c5447` the compiler accepted all 209 Common, 75 Sigma and 12 BlizzardCore units. The VFS overlay preserves pointer-width map values and 64-bit integers across the Windows data model. It redirects one 64-bit cast in TypeExtensions.cpp and supplies an alloca compatibility header. The [layout overlay](../experiments/headless/desktop_layouts.py) handles MS ABI base padding in Job and console I/O tasks, including temporary constructor edits in ConsoleIO_Tasks.cpp. ParentTask stores the counter before the event on desktop. Avenger uses a diagnostic representation with separate virtual interfaces and one trailing reference object for the mail sender. Size assertions remain enabled and the overlay also checks selected offsets. These compile checks do not establish binary compatibility with console I/O or DemonWare dispatch.
 
 The bulk passes reuse whole objects and omit partial providers, offline class substitutions and the desktop entry point. They use the same 135 server objects as the server-only pass. Every row below compares against that baseline.
 
@@ -225,12 +225,13 @@ The bulk passes reuse whole objects and omit partial providers, offline class su
 |---|---:|---:|---:|---:|
 | Server alone | 0 | 2,440 | 0 | 2,440 |
 | Selected support and host | 95 | 2,345 | 0 | 2,345 |
-| Common and Sigma | 2,035 | 405 | 553 | 958 |
-| Common, Sigma and BlizzardCore | 2,076 | 364 | 530 | 894 |
+| Common and Sigma | 2,048 | 392 | 554 | 946 |
+| Common, Sigma and BlizzardCore | 2,093 | 347 | 524 | 871 |
+| Above plus desktop clock | 2,093 | 347 | 520 | 867 |
 
-Eleven of twelve BlizzardCore sources compiled. Package_Util.cpp failed the Jobs::Job layout assertion. Compared with Common and Sigma alone, BlizzardCore satisfied 113 references and introduced 49. Remaining families include 251 classified as D3, 109 Nintendo, 56 Lua and 15 protobuf. These labels are heuristics. Review the actual providers before allocating platform work.
+Compared with Common and Sigma alone, BlizzardCore satisfied 125 references and introduced 50. The [timing adapter](../experiments/headless/desktop_clock.cpp) supplies a monotonic nanosecond clock, its frequency, conversion to a time span and thread sleep. The executable checks elapsed time and the recovered CPU timing query. Simulation time still advances deterministically. Remaining families include 256 classified as D3, 105 Nintendo, 56 Lua and 16 protobuf. These labels are heuristics. Review the actual providers before allocating platform work.
 
-The small executable remains the runtime test. The bulk link is diagnostic and cannot run until all references are satisfied. Keep `build/desktop/bulk-compile.json`, `inventory-bulk.json` and `inventory-core.json` local. They list compilation failures and the remaining symbols for the shared and BlizzardCore passes. A resolved symbol alone does not establish compatible layouts or correct behavior.
+The small executable remains the runtime test. The bulk link is diagnostic and cannot run until all references are satisfied. Keep `build/desktop/bulk-compile.json`, `inventory-bulk.json` `inventory-core.json` and `inventory-clock.json` local. They list compilation failures and the remaining symbols for the shared and BlizzardCore passes. A resolved symbol alone does not establish compatible layouts or correct behavior.
 
 ## Remaining dependencies
 
