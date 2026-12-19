@@ -55,6 +55,9 @@ bool send_all(Socket s, const uint8_t *data, size_t n) {
 void serve(Socket client) {
     bgs::Session session;
     session.log = [](const std::string &m) { std::printf("[bgs] %s\n", m.c_str()); };
+    // Opt-in body logging for a controlled local capture (set BGS_DUMP=1). Off
+    // otherwise, since bodies can contain what a player typed.
+    session.dump_bodies = std::getenv("BGS_DUMP") != nullptr;
     uint8_t buf[8192];
     while (!session.closed()) {
         int n = recv(client, reinterpret_cast<char *>(buf), sizeof(buf), 0);

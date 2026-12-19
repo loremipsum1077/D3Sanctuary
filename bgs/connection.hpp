@@ -23,6 +23,13 @@ public:
     // Optional sink for human-readable progress lines (service/method seen, etc.).
     std::function<void(const std::string &)> log = [](const std::string &) {};
 
+    // When true, every dispatched message's body is logged as hex. Off by default;
+    // the server turns it on only when the BGS_DUMP environment variable is set, so
+    // it is available for capturing an unknown request without a throwaway edit, yet
+    // silent in normal runs. Bodies can carry what a player typed, so keep it off
+    // except for a controlled local capture.
+    bool dump_bodies = false;
+
     // True once the peer should be disconnected (bad handshake or a close frame).
     bool closed() const { return closed_; }
 
@@ -124,6 +131,18 @@ private:
 
     std::vector<uint8_t> dispatch(const Message &msg) {
         uint32_t hash = msg.header.service_hash.value_or(0);
+        if (dump_bodies) {
+            std::string h;
+            char t[4];
+            for (unsigned char c : msg.body) {
+                std::snprintf(t, sizeof(t), "%02x", c);
+                h += t;
+            }
+            char head[96];
+            std::snprintf(head, sizeof(head), "body 0x%08X/%u (%zu bytes): ", hash,
+                          msg.header.method_id, msg.body.size());
+            log(std::string(head) + h);
+        }
         if (hash == service_hash::kConnection && msg.header.method_id == 1)
             return handle_connect(msg);
 
