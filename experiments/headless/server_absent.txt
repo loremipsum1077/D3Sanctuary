@@ -89,7 +89,6 @@ UIGame::InitializeFor_Server
 UIGame::DisposeFor_Server
 
 # The console party. There is none, so every question answers "no".
-Console::Online::PartyGetPlayerAccountAndHero
 Console::Online::PartyGetGameTag
 Console::Online::PartyIsHost
 Console::Online::PartyIsInParty

@@ -7,6 +7,7 @@
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/Game.h"
 #include "X/Common/Shell/CmdLine.h"
+#include "X/Common/Player.h"
 #include "X/Client/Prefetch.h"
 #include "X/Client/SNOPreload.h"
 #include "X/Server/SGame.h"
@@ -15,6 +16,7 @@
 #include "X/Server/SGameManager.h"
 #include "X/Sigma/Sigma.h"
 #include "full_files.hpp"
+#include "full_guest.hpp"
 #include "full_stubs.hpp"
 
 void CmdLineParse(LPCSTR commandLine);
@@ -93,6 +95,80 @@ Population population(SGameID id) {
     return found;
 }
 
+// Run a check inside the game context, as the server thread does.
+template <class Check>
+auto inside(SGameID id, Check check) {
+    Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+    const BOOL back = GameServerCodeEnter_Track() || _GameServerCodeEnter(id);
+    auto result = check();
+    GameServerCodeLeave_Tracked(back);
+    return result;
+}
+
+struct Standing { bool present; float x, y, z; };
+Standing standing(SGameID id) {
+    return inside(id, [] {
+        const Player* player = PlayerGetFirstInGame();
+        ActorCommonData* actor = player ? ACDTryToGet(player->idPlayerACD) : nullptr;
+        if (!actor) return Standing{};
+        const WorldPlace place = actor->GetPlace();
+        return Standing{true, place.wp.x, place.wp.y, place.wp.z};
+    });
+}
+
+template <class Done>
+bool wait_for(Guest& guest, Done done, int milliseconds = 30000) {
+    for (int waited = 0; waited < milliseconds; waited += 5) {
+        if (!guest.poll()) return fail("the guest could not read a message");
+        if (done()) return true;
+        pump_loading();
+    }
+    return false;
+}
+
+// Join, appear in the world, take some steps, then go.
+bool visit(SGameID game, bool ask) {
+    Guest guest;
+    stage("guest join");
+    guest.connect();
+    guest.join();
+    if (!wait_for(guest, [&] { return guest.setup || guest.refused || !guest.connected(); }) || !guest.setup)
+        return fail("the guest was not admitted");
+    stage("guest setup");
+    guest.finish_setup();
+    if (!wait_for(guest, [&] { return guest.setup_done && guest.placed; }))
+        return fail("the guest was not placed in the world");
+    const Standing start = standing(game);
+    if (!start.present) return fail("the server has no hero for the guest");
+    std::printf("guest: hero=%s player=%d actors=%u x=%.1f y=%.1f z=%.1f\n", guest.hero.c_str(), guest.player,
+                guest.actors, guest.x, guest.y, guest.z);
+    stage("guest movement");
+    bool moved = false;
+    // The spawn point may face a wall, so try the four directions.
+    for (int side = 0; side < 4 && !moved; ++side) {
+        const float step = 1.0f, dx = side == 0 ? step : side == 1 ? -step : 0, dy = side == 2 ? step : side == 3 ? -step : 0;
+        guest.move(start.x + dx, start.y + dy, start.z, server_time(game));
+        moved = wait_for(guest, [&] {
+            const Standing now = standing(game);
+            return now.present && (now.x - start.x) * dx + (now.y - start.y) * dy > 0.5f;
+        }, 2000);
+    }
+    const Standing end = standing(game);
+    std::printf("guest: moved=%d x=%.1f y=%.1f corrections=%u\n", moved, end.x, end.y, guest.desyncs);
+    if (!moved) return fail("the server did not accept a movement");
+    stage("guest leave");
+    if (ask) guest.leave();
+    else guest.drop();
+    if (!wait_for(guest, [&] { return !standing(game).present; })) return fail("the hero stayed behind");
+    unsigned messages = 0;
+    for (const auto& [name, count] : guest.received) {
+        messages += count;
+        std::printf("guest: received %s=%u\n", name.c_str(), count);
+    }
+    std::printf("guest: left asked=%d messages=%u saves=%u\n", ask, messages, guest_hero_saves());
+    return true;
+}
+
 bool boot(uint32 ticks) {
     stage("clock");
     InitializeTimeNX64();
@@ -120,6 +196,7 @@ bool boot(uint32 ticks) {
     params.dwInitialUpdateCount = 0;
     params.dwMaxGameTime = static_cast<uint32>(-1);
     strcpy_s(params.szGameName, "Sanctuary");
+    sgtAppGlobals.nGameParts = params.nGameParts;  // Otherwise the server refuses to send anything.
     SGameID game;
     {
         // The application's own server thread updates games. Hold its lock, as
@@ -149,6 +226,7 @@ bool boot(uint32 ticks) {
     if (elapsed < created + ticks) return fail("game time did not advance");
     const Population found = population(game);
     if (!found.worlds || !found.scenes || !found.actors) return fail("the starting world is empty");
+    if (!visit(game, true) || !visit(game, false)) return false;
     stage("shutdown");
     {
         Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
