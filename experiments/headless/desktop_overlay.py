@@ -155,11 +155,17 @@ def desktop_flags(src, scratch, simde, port, *, offline=False, whole=False):
              r" else if (ptArchive)\1"),
             (r"if \(!ptArchive && (!sLoadFileHeader\()",
              r"if ((!ptArchive || eSNOFileType == SNOFILETYPE_LOCAL) && \1"),
+            # A replacement can also be a definition that the console lacks.
+            (r"(SNOPackChunkLoad\(SNOPACKCHUNK_ACT5\);)(?=\s*\})",
+             r"\1 int group = 0; uint32 id = 0; for (size_t i = 0; replacement_entry(i, group, id); ++i)"
+             " if (!sGetSNOElement(SNOName(static_cast<SNOGroup>(group), id)))"
+             " SNOFileAddEntry(SNOTOC::TT_CORE, static_cast<SNOGroup>(group), id,"
+             r' CRefString().Format("Replacement_%d_%u", group, id));'),
         ):
             data, count = re.subn(pattern, text, data)
             if count != 1:
                 raise ValueError("Review the definition file lookup")
-        overlay_file(relative, ("bool replacement_file(int group, int id, char* path, size_t size);\n" + data).encode())
+        overlay_file(relative, ("#include \"full_files.hpp\"\n" + data).encode())
         relative = "X/Client/SNOPreload.cpp"
         data = (src / relative).read_text(encoding="utf-8")
         line = "tContainer.push_back(pSNONames[i]);"

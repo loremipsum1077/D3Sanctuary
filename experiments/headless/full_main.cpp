@@ -20,6 +20,7 @@
 #include "full_files.hpp"
 #include "full_guest.hpp"
 #include "full_layouts.hpp"
+#include "full_messages.hpp"
 #include "full_stubs.hpp"
 
 void CmdLineParse(LPCSTR commandLine);
@@ -211,6 +212,8 @@ bool boot(uint32 ticks) {
     if (!AppInitialize()) return fail("application initialization returned false");
     const std::string layouts = environment("D3_WRITE_LAYOUTS");
     if (!layouts.empty() && !write_layouts(layouts.c_str())) return fail("could not write the layouts");
+    const std::string formats = environment("D3_WRITE_MESSAGES");
+    if (!formats.empty() && !write_messages(formats.c_str())) return fail("could not write the message formats");
     const std::string list = environment("D3_EXPORT_LIST"), folder = environment("D3_EXPORT_FOLDER");
     if (!list.empty() && !folder.empty()) {
         const int written = export_definitions(list.c_str(), folder.c_str());

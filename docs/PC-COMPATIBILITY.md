@@ -83,7 +83,7 @@ The PC files also omit the server block of all 659 worlds, all 665 level areas a
 | Game balance | 43 | 1 | 30 | 12 |
 | 12 other kinds | 3,747 | 11 | 3,735 | 1 |
 
-The PC files leave out the compiled script of 2,597 powers. PC also writes about 15,800 tags that the console files of powers lack. Nearly all hold the one value that PC always writes for that tag, which looks like the default. The table ignores such tags. The balance differences are in recipes, affixes, items and the handicap table. Packed navigation squares, marker link names, some power text and the later fields of each item were not compared. Textures, sounds and other client kinds were left out.
+The PC files leave out the compiled script of 2,597 powers. PC also writes about 15,800 tags that the console files of powers lack. Nearly all hold the one value that PC always writes for that tag, which looks like the default. The table ignores such tags. The balance differences are in recipes, affixes, items and the handicap table. The navigation squares of all 3,834 shared scenes that have any are the same once unpacked, flags included. One scene differs in height. Some power text and the later fields of each item were not compared. Textures, sounds and other client kinds were left out.
 
 To repeat this, write everything below `build`. The server writes the recovered layouts and the console definitions.
 
@@ -116,16 +116,19 @@ Start the server as before. A compile-time change to the definition lookup makes
 | Globals | 1 | 10 | 0 |
 | Monsters | 16 | 32 | 49: loot table that the PC client does not ship and the console lacks |
 | Powers | 12 | 13 | 73: the PC file lacks the compiled script |
-| Scenes | 5 | 6 | 177: model or marker set that only PC has |
-| Worlds | 0 | 0 | 8: marker set that only PC has |
+| Scenes | 174 | 333 | 8: marker set or collision mesh that the console lacks |
+| Worlds | 8 | 8 | 0 |
+| Marker sets | 127 added | whole files | 249 others that only PC has: not needed, or they place missing actors |
 
 - A file, or one named balance row, changes completely or not at all. Rows match by name, not by position.
 - The difficulty table starts one row later on PC. Copying it by position would give each level the values of the level below it, and monsters on Normal no health. The tool proves the shift with the highest levels. Normal keeps its console values because PC leaves that row empty.
-- Files that only PC has are left out. World and level area files among them lack the server's part.
+- A marker set that only PC has is converted if a shared scene or world needs it. The converter gave the console's own content for 19,089 of the 19,158 shared sets. The other 69 differ only in the bounds. The loader registers such files as new definitions.
+- The model of a scene may be missing, as no server source reads it. The same goes for the sounds, lights and particles that a marker set places.
+- All other files that only PC has are left out. World and level area files among them lack the server's part.
 - Seven tags on powers exist only on PC and hold a rare value. They are logged and not merged.
 - Actors, animations, models and other kinds outside the table above were not compared.
 
-Checked on 2026-12-19: the original loader returned all 46 merged files and all 36,395 other exported files unchanged. The running server reports monster health of 1, 2, 3.2 and 5.12 for the first four levels, where console data gives 1, 1.5, 2.5 and 4. The starting world and the guest run passed on this data. This does not show that combat, crafting or loot behave as on PC.
+Checked on 2026-12-19: the original loader returned the 46 files of the first merge and all 36,395 other exported files unchanged. The 350 files of the current merge were not exported again. The running server reports monster health of 1, 2, 3.2 and 5.12 for the first four levels, where console data gives 1, 1.5, 2.5 and 4. The starting world and the guest run passed on this data. This does not show that combat, crafting or loot behave as on PC.
 
 ## Private PC protobuf generation
 
@@ -161,6 +164,12 @@ Windows reportedly has 557 entries through 560. If the supplied ranges hold, all
 | 589–595 | 554–560 |
 
 The 37 reported Switch-only IDs comprise camera controls 249 and 250, camera defaults 435, difficulty, mail, gifts and related features 506–533, and Amiibo 583–588. Windows reportedly leaves the two control IDs unused.
+
+### Reading the formats from an installed client
+
+`python tools/pc_messages.py "<install>/x64/Diablo III64.exe" build/messages.tsv` reads the message numbers, types and fields from the program file. It never starts the program. `D3_WRITE_MESSAGES` makes the recovered server write its own types in the same form. Both outputs are generated. Keep them below `build`.
+
+A comparison of both outputs confirmed the ranges and the layout differences in this section. The protocol hash from the tool equals the result of the program's own hash code, interpreted from the file. Three attributes also use wider ranges on PC: `Pet_Owner`, `Pet_Creator` and `Heavens_Fury_Attacker`. The server does not send the PC format yet.
 
 ### Layout observations
 

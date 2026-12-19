@@ -7,7 +7,9 @@ to work/decisions.tsv. Both hold game data, so keep them below build.
 A merged file is always the console file with single values exchanged. A file,
 or a named row of a balance table, changes completely or not at all. The server
 keeps the console version when a PC value refers to something that only PC has,
-or when the PC file lacks a part that the server needs."""
+or when the PC file lacks a part that the server needs. Marker sets are the exception.
+They are complete on PC, so a set that only PC has is converted if a shared scene
+or world needs it."""
 import argparse
 from collections import Counter
 from pathlib import Path
@@ -18,10 +20,17 @@ from casc_storage import StorageError
 from compare_definitions import HEADER, Comparison, read_layouts, read_sizes
 
 SIGNATURE = 0xDEADBEEF
-POWER, GAME_BALANCE = 29, 20
+POWER, GAME_BALANCE, MARKER_SET, SCENE, WORLDS = 29, 20, 24, 33, 48
 FORMULA = 4  # A tag that holds a text and its compiled form.
 ASSET_TAG = 2
 NOTHING = (0, 0xFFFFFFFF)
+# The model of a scene. No server or common source reads it, so it may be missing.
+CLIENT_ONLY = {"Scene#1"}
+# Ambient sounds, lights and particles in a marker. Only a client creates them.
+CLIENT_KINDS = (5, 23, 27)
+# The marker set part that both releases lay out alike, and its three lists.
+MARKERS, CIRCLES, GROUPS_OF_MARKERS, MARKER_SET_SIZE = 12, 80, 180, 200
+MARKER, LINK = 208, 256
 
 
 class Keep(Exception):
@@ -74,6 +83,7 @@ class Merger(Comparison):
 
     def reset(self, skip=()):
         self.wanted, self.added, self.loose, self.skip = {}, {}, [], skip
+        self.assets_used = set()
 
     def apply(self, out):
         changes = 0
@@ -140,9 +150,13 @@ class Merger(Comparison):
         self.want(console_at, new)
 
     def check(self, where, kind, value):
+        if where in CLIENT_ONLY:
+            return
         numbers = struct.unpack(f"<{len(value) // 4}I", value) if len(value) % 4 == 0 else ()
-        if kind == "DT_SNO" and numbers[0] not in NOTHING and numbers[0] not in self.assets:
-            raise Keep(f"{where} refers to an asset that the console lacks")
+        if kind == "DT_SNO":
+            if numbers[0] not in NOTHING and numbers[0] not in self.assets:
+                raise Keep(f"{where} refers to an asset that the console lacks")
+            self.assets_used.add(numbers[0])
         if kind == "DT_SNONAME_HANDLE" and numbers[-1] not in NOTHING and numbers[-1] not in self.assets:
             raise Keep(f"{where} refers to an asset that the console lacks")
         if kind == "DT_GBID" and numbers[0] not in NOTHING and numbers[0] not in self.names:
@@ -246,6 +260,51 @@ def merge_power(merger, kind, pc, console):
     return out, changes
 
 
+def convert_marker_set(data, assets):
+    """Build the console form of a whole PC marker set."""
+    out = bytearray(data[:MARKER_SET_SIZE])
+
+    def add(at, blob):
+        if not blob:
+            struct.pack_into("<II", out, at, 0, 0)
+            return
+        out.extend(bytes(-len(out) % 16))
+        struct.pack_into("<II", out, at, len(out), len(blob))
+        out.extend(blob)
+
+    def part(at):
+        first, size = struct.unpack_from("<II", data, at)
+        if first + size > len(data):
+            raise StorageError("a marker set list does not fit the file")
+        return data[first:first + size]
+
+    source = part(MARKERS)
+    count, rest = divmod(len(source), MARKER)
+    links = [part(first) for first in
+             (struct.unpack_from("<I", data, MARKERS)[0] + MARKER * row + 188 for row in range(count))]
+    if rest or any(len(link) % LINK for link in links):
+        raise StorageError("unknown marker size")
+    markers = bytearray()
+    for row in range(count):
+        marker = source[MARKER * row:MARKER * (row + 1)]
+        kind, asset = struct.unpack_from("<iI", marker, 160)
+        if asset not in NOTHING and asset not in assets and kind not in CLIENT_KINDS:
+            raise Keep("a marker refers to an asset that the console lacks")
+        # Name hash, kind, transform, asset, tag list, count and links.
+        markers += (struct.pack("<II", name_hash(text_at(marker, 0, 128)), 0) + marker[128:132] + marker[132:160] +
+                    marker[160:168] + bytes(16) + marker[184:188] + bytes(20))
+    add(MARKERS, markers)
+    start = struct.unpack_from("<I", out, MARKERS)[0]
+    for row in range(count):
+        add(start + 88 * row + 48, part(struct.unpack_from("<I", data, MARKERS)[0] + MARKER * row + 168))
+        add(start + 88 * row + 68, b"".join(
+            struct.pack("<II", name_hash(text_at(links[row], at, 128)), name_hash(text_at(links[row], at + 128, 128)))
+            for at in range(0, len(links[row]), LINK)))
+    add(CIRCLES, part(CIRCLES))
+    add(GROUPS_OF_MARKERS, part(GROUPS_OF_MARKERS))
+    return out
+
+
 def collect_names(merger, kind, folder):
     """Return the hash of every row name in the console balance tables."""
     names, tables = set(), Tables(merger, kind["type"])
@@ -272,6 +331,20 @@ def merge_all(work):
         shutil.rmtree(work / "merged")
     (work / "merged").mkdir()
     totals, decisions, extra = {}, [], {}
+    converted, needed = {}, set()
+    for path in (work / "pc").glob(f"{MARKER_SET}_*.bin"):
+        number = int(path.stem.split("_")[1])
+        if number not in assets:
+            try:
+                converted[number] = convert_marker_set(path.read_bytes()[HEADER:], assets)
+            except Keep as reason:
+                converted[number] = reason
+    merger.assets = assets | {number for number, out in converted.items() if not isinstance(out, Keep)}
+
+    def write(group, number, out):
+        header = struct.pack("<4I", SIGNATURE, versions[group], 0, 0)
+        (work / "merged" / f"{group}_{number}.bin").write_bytes(header + out)
+
     for path in sorted((work / "pc").glob("*.bin"), key=lambda path: tuple(map(int, path.stem.split("_")))):
         group, number = map(int, path.stem.split("_"))
         kind, count = groups[group], totals.setdefault(group, Counter())
@@ -280,6 +353,8 @@ def merge_all(work):
             decisions.append(f"{kind['name']}\t{number}\t{part}\t{decision}\n")
 
         other = work / "console" / path.name
+        if not other.exists() and group == MARKER_SET:
+            continue  # Decided below, when all scenes and worlds are known.
         if not other.exists():
             count["PC only"] += 1
             log("file", "left out: only PC has it")
@@ -310,8 +385,19 @@ def merge_all(work):
         count["PC values"] += 1
         count["values"] += changes
         log("file", f"PC values: {changes}" + note)
-        header = struct.pack("<4I", SIGNATURE, versions[group], 0, 0)
-        (work / "merged" / path.name).write_bytes(header + out)
+        write(group, number, out)
+        if group in (SCENE, WORLDS):
+            needed |= {value for value in merger.assets_used if value in converted}
+    for number, out in sorted(converted.items()):
+        count = totals[MARKER_SET]
+        if number in needed:
+            write(MARKER_SET, number, out)
+            count["added from PC"] += 1
+            decisions.append(f"MarkerSet\t{number}\tfile\tadded: only PC has it, and a merged scene or world needs it\n")
+        else:
+            count["PC only"] += 1
+            why = out if isinstance(out, Keep) else "no merged file needs it"
+            decisions.append(f"MarkerSet\t{number}\tfile\tleft out: only PC has it, {why}\n")
     for (group, tag), values in sorted(extra.items()):
         usual = max(values, key=lambda value: len(values[value]))
         for number in sorted(set().union(*(files for value, files in values.items() if value != usual))):

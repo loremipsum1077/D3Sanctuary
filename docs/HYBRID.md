@@ -310,7 +310,7 @@ Scenes sleep until a player is near. The world holds no actors before the join a
 
 ### Next to implement
 
-1. **PC data.** This boot reads console 2.7.7 data, optionally with [PC 2.8.0 values on top](PC-COMPATIBILITY.md#console-data-with-pc-values). A PC installation alone lacks the server's part. Next add the marker sets and models that only PC has, so that the remaining 185 scenes and worlds can follow PC.
+1. **PC data.** This boot reads console 2.7.7 data, optionally with [PC 2.8.0 values on top](PC-COMPATIBILITY.md#console-data-with-pc-values). A PC installation alone lacks the server's part. Next compare actors, animations and collision meshes.
 2. **PC messages.** The guest speaks the console encoding. The PC client uses its own message definitions and expects a retail login first. Nothing here has been tested against a PC client.
 3. **A real transport.** Replace the in-memory link with loopback TCP behind the same connection interface.
 4. **More than one player or game.** The party lookups describe one hero. `SGameManager::MAX_SGAMES` is 1 in this source, so plan for one process per game.

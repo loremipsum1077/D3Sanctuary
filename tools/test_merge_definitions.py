@@ -2,7 +2,7 @@ import struct
 import unittest
 
 from compare_definitions import read_layouts, read_sizes
-from merge_definitions import Keep, Merger, merge_tables, name_hash, pair_difficulties, read_tags, write_tags
+from merge_definitions import Keep, Merger, convert_marker_set, merge_tables, name_hash, pair_difficulties, read_tags, write_tags
 
 # One table with named rows: a number, an asset, a row reference and a tag list.
 LAYOUT = """group\t20\tTable\t0\t3\t0\t0\t0\t9
@@ -95,6 +95,25 @@ class MergeDefinitionsTests(unittest.TestCase):
         data = struct.pack("<I", 2) + formula + struct.pack("<III", 0, 8, 1)
         self.assertEqual(list(read_tags(data)), [7, 8])
         self.assertEqual(write_tags(read_tags(data)), data)
+
+    def test_marker_sets_are_converted_whole(self):
+        def pc_set(kind, asset):
+            link = b"Door".ljust(128, b"\0") + b"Group".ljust(128, b"\0")
+            marker = (b"Chest".ljust(128, b"\0") + struct.pack("<i7f", 3, *range(7)) + struct.pack("<iI", kind, asset) +
+                      struct.pack("<II8xi", 408, 16, 1) + struct.pack("<II12x", 424, 256))
+            return (bytes(12) + struct.pack("<II", 200, 208)).ljust(200, b"\0") + marker + tags(t1=5) + link
+
+        out = convert_marker_set(pc_set(1, 70), {70})
+        at, size = struct.unpack_from("<II", out, 12)
+        self.assertEqual(size, 88)
+        self.assertEqual(struct.unpack_from("<IIi7fiI", out, at), (name_hash("Chest"), 0, 3, *range(7), 1, 70))
+        first, size = struct.unpack_from("<II", out, at + 48)
+        self.assertEqual(out[first:first + size], tags(t1=5))
+        first, size = struct.unpack_from("<II", out, at + 68)
+        self.assertEqual(struct.unpack_from("<II", out, first), (name_hash("Door"), name_hash("Group")))
+        with self.assertRaises(Keep):
+            convert_marker_set(pc_set(1, 99), {70})
+        convert_marker_set(pc_set(23, 99), {70})  # A light is none of the server's business.
 
     def test_difficulty_rows_shift_by_one(self):
         levels = [2.0 + level for level in range(20)]

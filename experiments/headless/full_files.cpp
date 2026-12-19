@@ -112,6 +112,13 @@ int use_replacements(const char* folder) {
     }
     return error ? -1 : static_cast<int>(replacements.size());
 }
+bool replacement_entry(size_t index, int& group, unsigned& id) {
+    if (index >= replacements.size()) return false;
+    const uint64_t key = std::next(replacements.begin(), index)->first;
+    group = static_cast<int>(key >> 32);
+    id = static_cast<unsigned>(key);
+    return true;
+}
 bool replacement_file(int group, int id, char* path, size_t size) {
     const auto found = replacements.find(static_cast<uint64_t>(group) << 32 | static_cast<uint32_t>(id));
     if (found == replacements.end()) return false;
