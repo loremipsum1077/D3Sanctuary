@@ -145,6 +145,8 @@ private:
         }
         if (hash == service_hash::kConnection && msg.header.method_id == 1)
             return handle_connect(msg);
+        if (hash == service_hash::kAuthServer && msg.header.method_id == 1)
+            return handle_logon(msg);
 
         char buf[96];
         std::snprintf(buf, sizeof(buf),
@@ -167,7 +169,30 @@ private:
         return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
     }
 
+    // AuthenticationService.Logon. Real Battle.net would run a password module
+    // exchange here; this private, offline server accepts any login and reports
+    // success straight away. We first answer the Logon RPC (NoData), then make a
+    // server-initiated call to the client's AuthenticationListener.OnLogonComplete
+    // (method 5) carrying a LogonResult with error_code 0 and synthetic account
+    // ids. No credential is checked and none is needed.
+    std::vector<uint8_t> handle_logon(const Message &msg) {
+        log("AuthenticationService.Logon -> NoData + OnLogonComplete(ok)");
+        auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+
+        LogonResult result;
+        result.error_code = 0;
+        result.account_id = {0x100000000ULL, 1};
+        result.game_account_id.push_back({0x200000000ULL, 1});
+        auto call = ws::encode(ws::Binary,
+                               build_request(service_hash::kAuthClient, /*OnLogonComplete*/ 5,
+                                             server_token_, result.serialize()));
+        server_token_ += 2;
+        out.insert(out.end(), call.begin(), call.end());
+        return out;
+    }
+
     std::vector<uint8_t> in_;
+    uint32_t server_token_ = 2; // token space for server-initiated calls
     bool upgraded_ = false;
     bool closed_ = false;
     uint32_t client_counter_ = 0;

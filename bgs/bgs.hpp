@@ -22,8 +22,15 @@ namespace bgs {
 // real client capture (it is what the client sends in the Header on first
 // contact). Others are added as captures reveal them; unknown hashes are logged
 // by the dispatcher rather than guessed.
+// Each service is addressed by the FNV-1a 32-bit hash of its fully-qualified
+// name, e.g. fnv1a("bnet.protocol.connection.ConnectionService") == 0x65446991.
+// That formula reproduces every hash seen on the wire, so the client-side
+// listener's hash is computed the same way.
 namespace service_hash {
-constexpr uint32_t kConnection = 0x65446991; // bgs.protocol.connection.v1.ConnectionService
+constexpr uint32_t kConnection = 0x65446991; // bnet.protocol.connection.ConnectionService
+constexpr uint32_t kAuthServer = 0x0DECFC01; // bnet.protocol.authentication.AuthenticationServer
+constexpr uint32_t kAuthClient = 0x71240E35; // bnet.protocol.authentication.AuthenticationClient
+                                             // (the listener the server calls on the client)
 }
 
 // A response carries this value in Header.service_id instead of a target service.
@@ -114,6 +121,19 @@ inline std::vector<uint8_t> build_response(const Header &request,
     return build_message(h, body);
 }
 
+// Builds a server-initiated request to a service on the client (service_id 0, as
+// the client uses for its own requests), addressing the service by hash.
+inline std::vector<uint8_t> build_request(uint32_t service_hash, uint32_t method,
+                                          uint32_t token,
+                                          const std::vector<uint8_t> &body) {
+    Header h;
+    h.service_id = 0;
+    h.method_id = method;
+    h.token = token;
+    h.service_hash = service_hash;
+    return build_message(h, body);
+}
+
 // --- bgs.protocol.ProcessId { uint32 label = 1; uint32 epoch = 2; } ---
 // Both fields are plain varints (not fixed32); the client's parser rejects the
 // message otherwise.
@@ -150,6 +170,39 @@ struct ConnectResponse {
         w.message_field(2, client_id.serialize());
         w.varint_field(6, server_time);
         w.varint_field(7, use_bindless_rpc ? 1 : 0);
+        return w.take();
+    }
+};
+
+// --- bgs.protocol.EntityId { fixed64 high = 1; fixed64 low = 2; } ---
+struct EntityId {
+    uint64_t high = 0;
+    uint64_t low = 0;
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.fixed64_field(1, high);
+        w.fixed64_field(2, low);
+        return w.take();
+    }
+};
+
+// --- bgs.protocol.authentication.v1.LogonResult ---
+//   uint32   error_code      = 1;  (required; 0 = success)
+//   EntityId account_id       = 2;
+//   EntityId game_account_id  = 3;  (repeated)
+//   ...                          (email, regions, battle_tag, session_key: omitted)
+// The server sends this to the client's AuthenticationListener.OnLogonComplete to
+// report the result. For this private, offline server we report success with
+// synthetic account ids: there is no real Blizzard account or credential check.
+struct LogonResult {
+    uint32_t error_code = 0;
+    EntityId account_id;
+    std::vector<EntityId> game_account_id;
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.varint_field(1, error_code);
+        w.message_field(2, account_id.serialize());
+        for (const auto &g : game_account_id) w.message_field(3, g.serialize());
         return w.take();
     }
 };

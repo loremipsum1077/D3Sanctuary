@@ -205,6 +205,76 @@ int main() {
         CHECK(!s.closed());
     }
 
+    // --- the real captured Logon: ack + offline OnLogonComplete(success) ---
+    // Body bytes are the exact AuthenticationService.Logon request a real client
+    // sent (program "D3", platform "Wn64", locale "enUS", version, metrics blob).
+    {
+        Session s;
+        std::vector<std::string> seen;
+        s.log = [&](const std::string &m) { seen.push_back(m); };
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+
+        Header h;
+        h.service_id = 0;
+        h.method_id = 1;
+        h.token = 1;
+        h.service_hash = service_hash::kAuthServer;
+        auto body = hex(
+            "0a0244331204576e36341a04656e55532a1442475320432b2b2053444b202d2076"
+            "302e302e3030202d7ae0037b202252474b5922203a20323636303833333130352c"
+            "20224350474522203a20323239303232363437322c2022554c4e4722203a203231"
+            "36393637383833302c2022534c4e4722203a20323136393637383833302c202243"
+            "4e4d4522203a203138393136383837392c2022554e4d4522203a20343239303739"
+            "343733382c20225554434f22203a20313330363036353034362c20224341524322"
+            "203a20313030373436353339362c20224352455622203a203336363934373432"
+            "332c2022434c564c22203a20323334373933313232352c2022504d454d22203a20"
+            "313339393937323130342c202250535a4522203a20343136393135333537302c20"
+            "224f56455222203a20343230323534313630332c20224356524122203a20323037"
+            "383033333938352c20224346544322203a20313930343939313533312c20224346"
+            "544422203a20333135333632303237392c20224345464322203a20333334313435"
+            "343831352c20224345464422203a20313235393332333434302c22434252442220"
+            "3a20333337303235313436362c20224356454e22203a20313236323432393833302"
+            "c2022414e4d4522203a20323736343833323038302c20224144534322203a203134"
+            "39363531373537352c20224d414322203a203930323233363135207d8a0100");
+        // Drive the frame with the captured header + body; the handler does not
+        // parse the body, it just answers.
+        auto msg = build_message(h, body);
+        auto frame = client_frame(ws::Binary, msg);
+        auto reply = s.feed(frame.data(), frame.size());
+        CHECK(!reply.empty());
+
+        // First frame: the NoData response to the Logon RPC.
+        ws::Frame f1; size_t u1 = 0;
+        CHECK(ws::decode(reply, f1, u1));
+        CHECK(f1.opcode == ws::Binary);
+        Message ack = parse_message(f1.payload);
+        CHECK(ack.header.service_id == kResponseServiceId);
+        CHECK(ack.header.token == 1);
+
+        // Second frame: a server-initiated OnLogonComplete call to the client.
+        std::vector<uint8_t> rest(reply.begin() + u1, reply.end());
+        ws::Frame f2; size_t u2 = 0;
+        CHECK(ws::decode(rest, f2, u2));
+        CHECK(f2.opcode == ws::Binary);
+        Message call = parse_message(f2.payload);
+        CHECK(call.header.service_id == 0); // a request, not a response
+        CHECK(call.header.method_id == 5);  // OnLogonComplete
+        CHECK(call.header.service_hash.has_value() &&
+              call.header.service_hash.value() == service_hash::kAuthClient);
+        // LogonResult.error_code (field 1) must be 0 (success).
+        ProtoReader lr(call.body);
+        bool ok = false;
+        while (!lr.done()) {
+            WireType wt; uint32_t f = lr.tag(wt);
+            if (f == 1 && wt == WireType::Varint) ok = lr.varint() == 0;
+            else lr.skip(wt);
+        }
+        CHECK(ok);
+    }
+
     // --- an unknown service is logged and gets an empty OK ---
     {
         Session s;
