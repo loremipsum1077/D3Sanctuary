@@ -1,6 +1,6 @@
 # Roadmap for an independent dedicated server
 
-The first playable milestone is one disposable guest entering a private world, moving and leaving cleanly on loopback. Build the simulation in D3Sanctuary. Track retail connectivity independently so a blocked desktop client cannot stall the core.
+The first playable milestone is one disposable guest entering a private world, moving and leaving cleanly on loopback. Build the simulation in D3Sanctuary. Target the Windows retail client first. Develop the PC adapter and server core in parallel. Track macOS compatibility separately.
 
 ## Project boundaries
 
@@ -15,7 +15,13 @@ The default build stays independent. The optional [hybrid probe](HYBRID.md) comp
 
 ## Hybrid integration track
 
-The Windows probe now runs recovered encounter, timer, data array and network lifecycle code in a synthetic world. The [timer integration](HYBRID.md) uses a host allocator and a single game context. The [queue driver and actor lookups](HYBRID.md#actor-lifecycle-and-update-queue) now run against host-created actors. The [attribute engine](HYBRID.md#recovered-attributes) uses recovered pooled storage and 18 reviewed formulas. [Health and resource updates](HYBRID.md#health-and-resource-updates) now run on the recovered queue. A [synthetic duel](HYBRID.md#synthetic-duel) exercises physical damage, regeneration, damage reduction and two deaths. Next trace power ownership, timed effects and death event delivery. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior before using it in a larger simulation.
+The Windows probe now runs recovered encounter, timer, data array and network lifecycle code in a synthetic world. The [timer integration](HYBRID.md) uses a host allocator and a single game context. The [queue driver and actor lookups](HYBRID.md#actor-lifecycle-and-update-queue) now run against host-created actors. The [attribute engine](HYBRID.md#recovered-attributes) uses recovered pooled storage and 18 reviewed formulas. [Health and resource updates](HYBRID.md#health-and-resource-updates) now run on the recovered queue. A [synthetic duel](HYBRID.md#synthetic-duel) exercises physical damage, regeneration, damage reduction and two deaths. Use this duel as a regression test while expanding whole-file compilation. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior before using it in a larger simulation.
+
+## Next engineering priorities
+
+1. **Compile complete server files.** The [135-file survey](HYBRID.md#compile-survey) produced x64 objects for 132 unchanged server sources with desktop headers and three more with temporary source ports. Next inventory unresolved symbols and link one complete subsystem against desktop services. Report compile, link and runtime results separately.
+2. **Read PC data locally.** Extend the [build checker](../tools/client_build.py) with a read-only CASC reader for accessible data. Start with one scene and its navigation records. Verify the build and schema, reject mismatches and test with synthetic records. Keep installation data local.
+3. **Prepare the PC adapter.** Track session handoff, world entry and movement separately in the [compatibility plan](PC-COMPATIBILITY.md). Keep the grid world for launcher and regression tests. Develop continuous movement against navigation data in the server runtime.
 
 ## Delivery sequence
 
@@ -31,8 +37,8 @@ The Windows probe now runs recovered encounter, timer, data array and network li
 | Target | Evidence | Next decision |
 |---|---|---|
 | Synthetic peer | Zero-player and one-player walk scenarios passed 120 ticks each. No transport yet. | Add guest admission and loopback tests after scene validation. |
-| [Windows retail](PC-COMPATIBILITY.md) | Manifest and executable agree on 2.8.0.99920. No verified local join. | Confirm launcher version and document a supported endpoint and authorized session handoff. |
+| [Windows retail](PC-COMPATIBILITY.md) | Manifest and executable agree on 2.8.0.99920. No verified local join. | Confirm launcher version and test build-specific data loading while investigating an authorized local join. |
 | macOS retail | Product target 2.8.0.99920. Installation unverified. | Check independently using the same criteria. |
 | NSD3Recomp | Optional console-derived client. No D3Sanctuary join verified. | Evaluate a separate opt-in adapter if useful. |
 
-Only implement a retail adapter after establishing a supported connection path for that build. Validate framing, identity, world data, movement and reconnect independently. A successful synthetic or Recomp test cannot establish retail compatibility.
+Develop the adapter offline now. Require an authorized endpoint and session handoff before attempting a retail connection. Validate framing, identity, world data, movement and reconnect independently. A successful synthetic or Recomp test cannot establish retail compatibility.

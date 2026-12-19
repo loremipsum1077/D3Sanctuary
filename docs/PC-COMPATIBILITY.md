@@ -1,6 +1,6 @@
 # Phase 1 — Retail PC compatibility
 
-**Decision**  Keep the retail adapter on hold. The reviewed material establishes a Blizzard-hosted play path. It leaves two independent requirements unresolved. Can the client select a local game endpoint? Can it establish an authorized session for that endpoint? A region selector alone cannot answer either question.
+**Decision**  Target Windows retail **2.8.0.99920** for the first local adapter. Use a personal installation and separate scratch data. Track actual connectivity separately. The reviewed material establishes a Blizzard-hosted play path. It leaves two independent requirements unresolved. Can the client select a local game endpoint? Can it establish an authorized session for that endpoint? A region selector alone cannot answer either question.
 
 ## Live desktop targets
 
@@ -32,7 +32,7 @@ The patch notes are historical evidence. They do not establish the current retai
 
 On 2026-12-18 the active installation manifest and the 64-bit executable's file version both indicated 2.8.0.99920. The launcher display remains unchecked. No client was launched, no connection was attempted and no settings were changed.
 
-The [Blizzless client preparation guide](https://github.com/blizzless/blizzless-diiis#prepare-client) specifies 2.7.4 and describes certificate and redirection changes. Its server configuration section concerns server behavior. It does not establish a supported game setting for local play on 2.8.0.99920. Keep system trust, name resolution and the retail executable unchanged.
+[Blizzless](https://github.com/blizzless/blizzless-diiis) documents **2.7.4.84161** and uses the [AGPL-3.0 license](https://github.com/blizzless/blizzless-diiis/blob/master/LICENSE). Use it for architectural reference only. Keep its implementation and artifacts out of D3Sanctuary. Verify all protocol assumptions separately for 2.8.0.99920. Keep local certificates and client patches outside the repository.
 
 ## Reproduce the build check
 
@@ -45,10 +45,20 @@ python3 -m unittest discover -s tools
 
 The checker looks for a Windows game executable or macOS game bundle marker, then reads the local .build.info manifest. It returns a candidate only when the active rows agree on a four-part version. It never runs the game or contacts a service. Missing markers, unsupported metadata and ambiguous versions return exit code 1. Confirm the candidate against the launcher before recording it. A stale manifest can describe a different build.
 
+## Offline adapter work
+
+| Area | First check | Evidence still needed |
+|---|---|---|
+| Installation | Identify a single active build with the local checker. | Confirm the launcher version and read one versioned scene from accessible CASC data. |
+| Session and lobby | Exercise guest creation, world readiness, join and disconnect with synthetic identities on loopback. | Establish which component can authorize and hand off a local session for the target client. |
+| Game messages | Keep a platform and build identifier with each message definition. Test world entry, movement and correction with synthetic fixtures. | Verify desktop message identifiers and layouts independently. Neither parity nor a numbering difference follows from the console version alone. |
+
+Report installation detection, data loading, offline adapter tests and retail joins as separate results. Keep the CLI retail capability disabled until a real join has been verified.
+
 ## Conditions for a retail test
 
 1. Record the platform and complete version confirmed in the launcher.
-2. Cite a supported local endpoint setting and a permitted development session mechanism for that build. Identify who selects the game server and which component admits the guest.
+2. Document an authorized way to select the local endpoint and establish a session for that build. Identify who selects the game server and which component admits the guest.
 3. Only with both prerequisites, use an isolated loopback server. Record the last successful step from endpoint selection, session accepted, world loaded and movement acknowledged. Keep logs, identifiers and payloads private.
 
 Until then, use the synthetic peer to test server admission and replication independently. Keep its results in a separate row of the [plan](PLAN.md).

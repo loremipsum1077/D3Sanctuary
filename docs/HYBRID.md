@@ -100,7 +100,36 @@ The [combat tests](../experiments/headless/combat_tests.cpp) also check invalid 
 
 ## Compile survey
 
-From an x64 Visual Studio developer shell, run both passes against the same checkout. The script compiles individual objects in temporary storage, prints relative paths with the first diagnostic, then removes the objects. It does not link them. A successful survey command means the scan finished. Inspect the compiled count for actual successes.
+On Decomp `ad7c5447`, the [survey](../experiments/headless/survey.py) scanned all 135 server translation units with C++17, exceptions enabled and the x64 Windows SDK. The survey checks for an AMD64 COFF object after each successful compilation and discards temporary files. Counts include empty hooks. The survey does no linking or execution.
+
+| Compiler and inputs | Unchanged .cpp files compiled | Temporarily edited .cpp files compiled | Failed |
+|---|---:|---:|---:|
+| MSVC 19.44, stock | 4 | 0 | 131 |
+| Clang 23.1.6 in clang-cl mode, stock | 6 | 0 | 129 |
+| clang-cl with desktop headers | 132 | 0 | 3 |
+| Same with optional source ports | 132 | 3 | 0 |
+
+Use an x64 Visual Studio developer shell with Clang available. The test used LLVM's Clang driver with explicit CL mode and the x86_64-pc-windows-msvc target. Pass `--binary` with a compiler path if clang-cl.exe is outside PATH. The Decomp checkout needs its local generated headers and Lua tables. SIMDe is a header-only dependency of the desktop survey. No Recomp source or runtime is required.
+
+```powershell
+git clone --depth 1 --branch v0.8.2 https://github.com/simd-everywhere/simde.git build/simde
+python experiments/headless/survey.py ../NSDiablo3Decomp --compiler clang-cl
+python experiments/headless/survey.py ../NSDiablo3Decomp --compiler clang-cl --desktop build/simde
+python experiments/headless/survey.py ../NSDiablo3Decomp --compiler clang-cl --desktop build/simde --port --require-all
+```
+
+The stock Clang pass first stopped at the missing multibyte state type in 122 files, zlib layout checks in six and ARM NEON in one. Clang accepts the Nintendo memory fence's non-ARM builtin. The [desktop overlay](../experiments/headless/desktop_overlay.py) keeps the original static assertions active and leaves the checkout untouched.
+
+- Windows uses a 32-bit long. Restore 64-bit storage for zlib counters and the recovered opaque mutex and semaphore records. This does not implement synchronization or establish compatibility with a Windows zlib binary.
+- Match actor bit-field packing and reserve script return storage in base-class padding. Provide Windows spellings for string comparisons and the multibyte state type.
+- Use SIMDe for Domino's NEON operations in Physics/DominoServer.cpp and SWorld.cpp. Physics behavior still needs numerical tests.
+- Only `--port` edits temporary views of three complete sources. LuaScript/ScriptEventParams.cpp assigns inherited storage in the constructor body. LuaScript/LuaScriptInterface_wrap.cpp preserves 64-bit Lua constants. System/SNephalemRift.cpp uses 64-bit hero keys.
+
+The script reports the first diagnostic per failed file. By default a zero exit status means the survey finished. Add `--require-all` for a failing exit status on any missing object. The existing headless probe continues to use its own selected functions and adapters.
+
+### MSVC comparison
+
+Run the original passes against the same checkout.
 
 ```powershell
 python experiments/headless/survey.py ../NSDiablo3Decomp
