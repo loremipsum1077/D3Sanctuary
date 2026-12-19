@@ -76,6 +76,14 @@ def desktop_flags(src, scratch, simde, port, *, offline=False):
                 raise ValueError(f"Review offline storage for {kind}")
             data = data.replace(field, f"alignas({kind}) unsigned char offline_{name}[sizeof({kind})];")
         overlay_file(header, data.encode())
+        for kind in ("Scene", "MarkerSet"):
+            header = f"X/Common/Definitions/{kind}Definition.h"
+            data = (src / header).read_text(encoding="utf-8")
+            declaration = f"extern {kind}GroupDef * gptGroupDef{kind};"
+            if data.count(declaration) != 1:
+                raise ValueError(f"Review desktop group binding for {kind}")
+            binding = f'#include "desktop_group.hpp"\nextern DesktopGroup * gptGroupDef{kind};'
+            overlay_file(header, data.replace(declaration, binding).encode())
     if port:
         for unit in PORTS:
             relative = "X/Server/" + unit

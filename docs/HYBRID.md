@@ -157,17 +157,25 @@ python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --inve
 ./build/desktop/d3_desktop_headless.exe
 ```
 
-The builder compiles five complete, unedited server translation units plus Sigma's DataArraysTemplated.cpp. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
+The builder compiles nine complete, unedited server translation units plus eight Common and Sigma units covering global SNOs, actor and marker tag tables, math, timing, random selection, pools and data arrays. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
 
 | Server unit | Behavior exercised |
 |---|---|
 | SMemoryPools.cpp | Create and dispose four global pools with the shared tracked allocator |
-| Timers.cpp | Register two ownerless timers, advance 120 ticks and dispatch once at tick 90 |
+| Timers.cpp | Advance 120 ticks and dispatch once at tick 90 with a live actor owner, then verify its timer count returns to zero |
 | System/EncounterTypes.cpp | Reset an empty encounter at tick 60 and cancel the timer due at 80 |
-| AI/BrainTranslate.cpp | Allocate the subsystem and clear a pending movement target and delays with no actor attached |
+| AI/BrainTranslate.cpp | Allocate the subsystem and clear a pending movement target and delays for a placed actor |
+| NoSpawnTree.cpp | Populate the tree from a translated scene and test an exclusion circle |
+| sub_71007d4810.cpp | Check world classification and index lookup |
+| sub_71007d4d20.cpp | Select a portal SNO and query a world before and after marking it for deletion |
+| AI/AIBroadcast.cpp | Activate and disable a broadcast, check recipient filtering and the next update time |
 | Network/SNetwork.cpp | Start, query and stop an in-memory listener |
 
-The [desktop host](../experiments/headless/desktop_main.cpp) supplies one thread-local game context, clock advancement and an empty roster. Each process runs two sessions and checks teardown between them. No sockets, player admission, live movement, world simulation or combat run in this executable. The earlier hybrid probe still tests synthetic combat separately.
+The [desktop host](../experiments/headless/desktop_main.cpp) supplies one thread-local game context, clock advancement and two synthetic monsters per session. It checks teardown after each session. No sockets, player admission, navigation or combat run in this executable. The earlier hybrid probe still tests synthetic combat separately.
+
+The [placement fixture](../experiments/headless/placement.cpp) seeds a synthetic global SNO table and binds the two offline definition group pointers to a single-threaded [resident store](../experiments/headless/desktop_group.hpp). The [source selector](../experiments/headless/placement_sources.py) checks normalized file hashes before extracting reviewed ranges into temporary storage. These include the read and release paths adapted to that store, actor and world lookups, location initialization, tag defaults and distance calculations. Required missing records fail the run. Duplicate records, optional misses and nested read locks are tested.
+
+The host validates finite coordinates, world identity, scene bounds and exact point inclusion in the circles returned by the recovered tree. Rejected placements preserve the previous location. The broadcast uses synthetic tag values, a linear point search and a recording AI merge callback. It reaches a living neighbor five units away and skips dead and distant recipients. Asset loading, cache eviction, inherited tag resolution, collision volumes and AI state execution remain open.
 
 ### Full server baseline
 
@@ -175,12 +183,14 @@ The optional diagnostic pass builds all 135 server files with the three temporar
 
 For Decomp `ad7c5447`, LINK reported **2,440 distinct unresolved symbols** across 8,317 symbol and object pairs. The builder checks the distinct count against LNK1120. The private `build/desktop/inventory.json` maps decorated names to readable signatures and referring source files. Family labels are heuristic. Keep the report local.
 
+A second diagnostic link adds the eight supporting units, the host heap and [platform bindings](../experiments/headless/desktop_platform.cpp) with selected Common and Sigma methods. It keeps the standard headers and excludes the fixture and partial Server methods. It resolved **46** symbols and introduced **0**, leaving **2,394**. The private `build/desktop/inventory-support.json` lists the support files, resolved and introduced names and remaining references. These counts describe the full diagnostic link. The smaller executable links cleanly.
+
 | External service | Referring server objects | Current desktop coverage |
 |---|---:|---|
 | ThreadGlobals storage and Blizzard thread lookup | 109 each | Single active context |
 | SigmaMemoryFree / SigmaMemoryNew | 103 / 82 | Tracked desktop allocator |
-| GroupDefinition::LockR / GlobalSNOGet | 66 / 63 | Missing definition and data services |
-| GameGetServerTime / ActorCommonData::GetPlace | 61 each | Clock supplied, placement missing |
+| GroupDefinition::LockR / GlobalSNOGet | 66 / 63 | Offline read adapter and recovered global table lookup |
+| GameGetServerTime / ActorCommonData::GetPlace | 61 each | Session clock and recovered location access |
 | DisplayInternalError / ExitProgram | 60 each | Fail the harness on assertions |
 
 The largest sets of unresolved references belong to SPlayer.cpp (426), LuaScript/ScriptUtil.cpp (372), Actors/Actors.cpp (308), SGame.cpp (274) and Powers/SpellEffect.cpp (272). Counts overlap. Adding these numbers would count shared services more than once.

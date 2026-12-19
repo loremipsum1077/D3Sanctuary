@@ -17,6 +17,8 @@ void SMemoryPoolsInitializeForGame();
 void SMemoryPoolsDisposeForGame();
 void TimersDisposeForGame();
 void GameTimersUpdate();
+void exercise_placement(void (*run_ticks)(ActorID));
+void run_ticks(ActorID owner);
 void SNetworkStart();
 void SNetworkStop();
 BOOL SNetworkIsRunning();
@@ -61,8 +63,6 @@ void* Blizzard::Thread::GetLocalStorage(const TLSSlot* slot) {
 void ThreadGlobals::InitializeForApp() { s_tThreadData.Initialize(); }
 void ThreadGlobals::DisposeForApp() { s_tThreadData.Dispose(); }
 uint32 GameGetServerTime() { return GameGetActiveGameCommonData().dwServerTime; }
-Actor* ActorGet(ActorID) { throw std::logic_error("actor-owned timer without roster"); }
-Actor* ActorTryToGet(ActorID) { return nullptr; }
 void AITrace(int, const char*, ...) {}
 BOOL ActorMovement::IsMoving() const { throw std::logic_error("no movement service"); }
 
@@ -84,35 +84,7 @@ void run_session() {
     TimersInitializeForGame();
     BrainTranslateInitForGame();
     check(game.ptBrainTranslateGlobals, "brain initialization");
-    BrainComponentTranslate move{};
-    move.idACD = ACDID_INVALID;
-    move.idACDTarget = static_cast<ACDID>(42);
-    move.dwDoneWaitingTime = move.dwDoneSteppingAwayTime = 40;
-    BrainTranslateCancel(move, FALSE);
-    check(move.idACDTarget == ACDID_INVALID && !move.dwDoneWaitingTime &&
-          !move.dwDoneSteppingAwayTime, "cancel pending movement");
-    SNetworkStart();
-    check(SNetworkIsRunning(), "start");
-    int calls = 0;
-    {
-        Encounter encounter;
-        auto callback = [](TimerID, DataID, void* state) { ++*static_cast<int*>(state); };
-        auto pending = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 80, &calls, callback);
-        encounter.idTickTimer = pending;
-        auto due = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 90, &calls, callback);
-        check(TimerExists(pending) && TimerExists(due) && pending != due, "registration");
-        for (int tick = 1; tick <= 120; ++tick) {
-            game.tGCD.dwServerTime = tick;
-            GameTimersUpdate();
-            if (tick == 60) {
-                encounter.ResetState();
-                check(!TimerExists(pending), "cancel");
-            }
-            check(calls == (tick >= 90), "dispatch");
-        }
-        check(!TimerExists(due), "expire");
-    }
-    SNetworkStop();
+    exercise_placement(run_ticks);
     BrainTranslateDisposeForGame();
     TimersDisposeForGame();
     SMemoryPoolsDisposeForGame();
@@ -126,6 +98,45 @@ void run_session() {
           !tracker_allocations(), "shutdown");
 }
 
+void run_ticks(ActorID owner) {
+    auto& game = SGameManager::GameGet();
+    auto& data = ACDGet(ActorGet(owner)->idACD);
+    BrainComponentTranslate move{};
+    move.idACD = data.id;
+    move.idACDTarget = static_cast<ACDID>(42);
+    move.dwDoneWaitingTime = move.dwDoneSteppingAwayTime = 40;
+    BrainTranslateCancel(move, FALSE);
+    check(move.idACDTarget == ACDID_INVALID && !move.dwDoneWaitingTime &&
+          !move.dwDoneSteppingAwayTime, "cancel pending movement");
+    SNetworkStart();
+    check(SNetworkIsRunning(), "start");
+    int calls = 0;
+    {
+        Encounter encounter;
+        auto callback = [](TimerID, DataID id, void* state) {
+            auto* actor = ActorTryToGet(static_cast<ActorID>(id));
+            check(actor && ACDGet(actor->idACD).IsInWorld(), "placed timer owner");
+            ++*static_cast<int*>(state);
+        };
+        auto pending = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 80, &calls, callback);
+        encounter.idTickTimer = pending;
+        auto due = TimerRegister(owner, TIMER_OWNER_ACTOR, 90, &calls, callback);
+        check(data.dwTimerCount == 1, "timer owner");
+        check(TimerExists(pending) && TimerExists(due) && pending != due, "registration");
+        for (int tick = 1; tick <= 120; ++tick) {
+            game.tGCD.dwServerTime = tick;
+            GameTimersUpdate();
+            if (tick == 60) {
+                encounter.ResetState();
+                check(!TimerExists(pending), "cancel");
+            }
+            check(calls == (tick >= 90), "dispatch");
+        }
+        check(!TimerExists(due) && !data.dwTimerCount, "expire");
+    }
+    SNetworkStop();
+}
+
 int main() try {
     for (int session = 0; session < 2; ++session) {
         ThreadGlobals::InitializeForApp();
@@ -133,7 +144,8 @@ int main() try {
         ThreadGlobals::DisposeForApp();
         check(!ThreadGlobals::TryToGet(), "thread teardown");
     }
-    std::puts("desktop: passed sessions=2 ticks_per_session=120 callbacks=2 cancelled=2 listener=in-memory");
+    std::puts("desktop: passed sessions=2 ticks_per_session=120 actors_per_session=2 "
+              "placement=verified broadcast=verified callbacks=2 cancelled=2 listener=in-memory");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "desktop: failed %s\n", error.what());

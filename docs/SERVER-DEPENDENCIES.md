@@ -105,3 +105,17 @@ git grep -n -E 'SGameUpdateGame\(|sServerIdle\(|sServerProcessUpdate\(|SWorldCre
 ```
 
 Distinguish declarations from executable calls. Record only relative references and behavior here. Keep source, generated tables and game data in their original locations.
+
+## Desktop placement path
+
+At `ad7c5447`, the [offline executable](HYBRID.md#desktop-link-and-inventory) exercises these dependencies with hand-authored records.
+
+| Consumer | Recovered path | Host boundary |
+|---|---|---|
+| World queries | GlobalSNOGet, world iteration and server world lookup | A resident SNO array and one world without physics |
+| NoSpawnTree | Scene and marker read locks, circle transforms, pool allocation and rectangle queries | Resident definitions, one scene iterator and exact point test |
+| Actor placement | Actor and ACD arrays, ActorLocationInit, GetPlace and distance queries | Bounds checks and scene ID assignment |
+| AIBroadcast | Activation, recipient filtering and scheduling | Tag values, sphere candidate search and recording merge callback |
+| GameTimersUpdate | Actor lookup, owner count and callback dispatch | Session clock and callback assertions |
+
+The full definition loader still needs storage, deserialization and cache services. The next spatial dependency is the actor sphere index used by the broadcast query. Test a nonzero actor radius and different worlds before replacing the point search.

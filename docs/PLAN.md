@@ -19,7 +19,7 @@ The Windows probe now runs recovered encounter, timer, data array and network li
 
 ## Next engineering priorities
 
-1. **Compile complete server files.** The [135-file survey](HYBRID.md#compile-survey) produced x64 objects for 132 unchanged server sources with desktop headers and three more with temporary source ports. The [desktop link](HYBRID.md#desktop-link-and-inventory) runs five complete server units. The server-only inventory found 2,440 missing symbols. Next prioritize definition lookup, actor placement and owner-aware timers. Report compile, link and runtime results separately.
+1. **Compile complete server files.** The [135-file survey](HYBRID.md#compile-survey) produced x64 objects for 132 unchanged server sources with desktop headers and three more with temporary source ports. The [desktop link](HYBRID.md#desktop-link-and-inventory) runs nine complete server units with synthetic scene and marker definitions, actor placement and owner-aware timers. Shared support resolves 46 of 2,440 missing symbols in the full diagnostic link. Next trace definition loading and cache lifetimes, inherited tags and the actor spatial index. Report compile, link and runtime results separately.
 2. **Read PC data locally.** Extend the [build checker](../tools/client_build.py) with a read-only CASC reader for accessible data. Start with one scene and its navigation records. Verify the build and schema, reject mismatches and test with synthetic records. Keep installation data local.
 3. **Prepare the PC adapter.** Track session handoff, world entry and movement separately in the [compatibility plan](PC-COMPATIBILITY.md). Keep the grid world for launcher and regression tests. Develop continuous movement against navigation data in the server runtime.
 

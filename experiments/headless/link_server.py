@@ -10,11 +10,17 @@ import tempfile
 
 from desktop_overlay import desktop_flags
 from link_inventory import inventory
+from placement_sources import prepare_placement
 
 HERE = Path(__file__).resolve().parent
 OUTPUT = HERE.parents[1] / "build" / "desktop"
-UNITS = ("SMemoryPools.cpp", "Timers.cpp", "AI/BrainTranslate.cpp",
+UNITS = ("SMemoryPools.cpp", "Timers.cpp", "AI/BrainTranslate.cpp", "NoSpawnTree.cpp",
+         "sub_71007d4810.cpp", "sub_71007d4d20.cpp", "AI/AIBroadcast.cpp",
          "System/EncounterTypes.cpp", "Network/SNetwork.cpp")
+HOST = ("host_heap.cpp", "desktop_platform.cpp")
+SUPPORT = ("Common/TagMaps/ActorTags.cpp", "Common/TagMaps/MarkerTags.cpp",
+           "Common/GlobalSNO.cpp", "Sigma/Math/MathGeneral.cpp", "Sigma/Stopwatch.cpp",
+           "Sigma/Random.cpp", "Sigma/MemoryPools.cpp", "Sigma/DataStructures/DataArraysTemplated.cpp")
 
 
 def compile_all(flags, paths, scratch):
@@ -26,27 +32,39 @@ def compile_all(flags, paths, scratch):
         list(workers.map(compile_unit, paths.items()))
 
 
-def measure(flags, server, scratch):
-    files = sorted(server.rglob("*.cpp"))
-    paths = {f"unit{i}.obj": path for i, path in enumerate(files)}
-    compile_all(flags, paths, scratch)
-    # Give the CRT a real entry point, but no host services. Retain unused
-    # references so this measures every server object, not just main's callees.
-    entry = Path(scratch) / "entry.cpp"
-    entry.write_text("int main() { return 0; }\n", encoding="ascii")
-    compile_all(flags, {"entry.obj": entry}, scratch)
+def diagnostic_link(scratch, units, support):
     result = subprocess.run(["link.exe", "/nologo", "/opt:noref", "/subsystem:console",
-                             "/out:inventory.exe", "entry.obj", *paths, "kernel32.lib"],
+                             "/out:inventory.exe", "entry.obj", *units, *support, "kernel32.lib"],
                             cwd=scratch, env={**os.environ, "VSLANG": "1033"},
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    units = {obj: path.relative_to(server).as_posix() for obj, path in paths.items()}
     if result.returncode:
-        report = inventory(result.stdout.decode(errors="replace"), units)
-    else:
-        report = {"server_units": len(files), "unresolved": 0, "families": {}, "symbols": {}}
-    (OUTPUT / "inventory.json").write_text(json.dumps(report, indent=2, sort_keys=True),
-                                           encoding="utf-8")
-    print(len(files), "server objects,", report["unresolved"], "unresolved symbols", flush=True)
+        report = inventory(result.stdout.decode(errors="replace"), {**units, **support})
+        report["server_units"] = len(units)
+        return report
+    return {"server_units": len(units), "unresolved": 0, "families": {}, "symbols": {}}
+
+
+def measure(flags, server, scratch):
+    paths = {f"unit{i}.obj": path for i, path in enumerate(sorted(server.rglob("*.cpp")))}
+    units = {obj: path.relative_to(server).as_posix() for obj, path in paths.items()}
+    support = {f"support{i}.obj": unit for i, unit in enumerate(SUPPORT + HOST)}
+    helpers = {obj: (HERE if unit in HOST else server.parent) / unit for obj, unit in support.items()}
+    prepare_placement(server.parent.parent, scratch)
+    entry = Path(scratch) / "entry.cpp"
+    entry.write_text("int main() { return 0; }\n", encoding="ascii")
+    compile_all(flags + ["/I", scratch], {**paths, **helpers, "entry.obj": entry}, scratch)
+    # Keep the same ABI for both diagnostics. Never mix in the offline-only
+    # definition adapters, partial Server methods or reserved account storage.
+    baseline = diagnostic_link(scratch, units, {})
+    extended = diagnostic_link(scratch, units, support)
+    before, after = (set(r["symbols"]) for r in (baseline, extended))
+    extended.update(support_units=list(support.values()), resolved=sorted(before - after),
+                    introduced=sorted(after - before))
+    for name, report in (("inventory", baseline), ("inventory-support", extended)):
+        (OUTPUT / (name + ".json")).write_text(json.dumps(report, indent=2, sort_keys=True),
+                                                encoding="utf-8")
+    print(len(units), "server units,", len(before), "unresolved,", len(before - after),
+          "resolved by support,", len(after - before), "introduced,", len(after), "remaining")
 
 
 def main():
@@ -67,11 +85,13 @@ def main():
     flags = [compiler, "--driver-mode=cl", "--target=x86_64-pc-windows-msvc",
              "/nologo", "/w", "/std:c++17", "/EHsc", "/c", "/Gy", "/Gw", "/I", str(src)]
     with tempfile.TemporaryDirectory() as scratch:
+        prepare_placement(src, scratch)
         sources = [server / unit for unit in UNITS]
-        sources.extend([src / "X/Sigma/DataStructures/DataArraysTemplated.cpp",
-                        HERE / "host_heap.cpp", HERE / "desktop_main.cpp"])
+        sources.extend(src / "X" / unit for unit in SUPPORT)
+        sources.extend(HERE / unit for unit in HOST + ("placement.cpp", "desktop_main.cpp"))
         paths = {path.stem + ".obj": path for path in sources}
-        compile_all(flags + desktop_flags(src, scratch, args.simde, False, offline=True),
+        compile_all(flags + ["/I", str(HERE), "/I", scratch] +
+                    desktop_flags(src, scratch, args.simde, False, offline=True),
                     paths, scratch)
         exe = Path(scratch) / "d3_desktop_headless.exe"
         subprocess.run(["link.exe", "/nologo", "/opt:ref", "/out:" + exe.name,
