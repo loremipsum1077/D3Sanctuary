@@ -66,12 +66,21 @@ CGameClientUpdateUnlock
 SoundPlatform::OnBankLoaded
 SoundPlatform::OnBankUnloaded
 SoundPlatform::Preload
+SoundShouldBeStreamed
 GfxCreatePixelShader
 GfxCreateVertexShader
 GfxDeletePixelShader
 GfxDeleteVertexShader
 GfxShaderStateBlockCreate
 GfxShaderStateBlockDispose
+# Vertex and index buffers of appearance definitions. Ray casts use the arrays
+# in the definition itself.
+PackedVBListAllocProxy
+PackedVBListFree
+PackedIBListAllocProxy
+PackedIBListFree
+GfxVBSetProxy
+GfxIBSetProxy
 
 # UI layouts are preloaded with the rest, but nothing shows them.
 UI_SetupStyles

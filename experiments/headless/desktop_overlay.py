@@ -70,6 +70,11 @@ def widen_libraries(src, overlay_file):
     overlay_file(header, data.encode())
 
 
+# Definition kinds that only a renderer, mixer or menu reads. A server skips them
+# in the preload lists. It still loads one if original server code asks for it.
+CLIENT_KINDS = ("AMBIENTSOUND", "ANIMATION2D", "CLOTH", "CONTROL_SCHEME", "FONT", "LIGHT", "MUSIC", "PARTICLE",
+                "REVERB", "ROPE", "SHADER", "SHADERMAP", "SHAKE", "SOUND", "SOUNDBANK", "TEXTURE", "TRAIL",
+                "UI", "VIBRATION")
 PORTS = ("LuaScript/ScriptEventParams.cpp", "LuaScript/LuaScriptInterface_wrap.cpp",
          "System/SNephalemRift.cpp")
 
@@ -139,6 +144,13 @@ def desktop_flags(src, scratch, simde, port, *, offline=False, whole=False):
         if data.count(line) != 1:
             raise ValueError("Review the secondary definition heap")
         overlay_file(relative, data.replace(line, line.replace("NULL", "gptMainDefinitionsMemoryHeap")).encode())
+        relative = "X/Client/SNOPreload.cpp"
+        data = (src / relative).read_text(encoding="utf-8")
+        line = "tContainer.push_back(pSNONames[i]);"
+        if data.count(line) != 1:
+            raise ValueError("Review the preload list reader")
+        skipped = " && ".join(f"pSNONames[i].snoGroup != {kind}_SNO" for kind in CLIENT_KINDS)
+        overlay_file(relative, data.replace(line, f"if ({skipped}) {line}").encode())
         for unit in ("Definitions/UIDialogDefinition.h", "Definitions/UIDialogDefinition.cpp",
                      "UserInterface/UI.h", "UserInterface/UIID.h",
                      "UserInterface/Controls/UIControlControl.h"):
