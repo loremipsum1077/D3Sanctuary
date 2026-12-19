@@ -2,7 +2,7 @@
 #include <iostream>
 #include <stdexcept>
 #include "X/Server/System/EncounterTypes.h"
-#include "X/Server/Timers.h"
+#include "timer_host.hpp"
 #include "X/Common/Player.h"
 
 void SNetworkStart();
@@ -16,9 +16,7 @@ struct Player {
 
 namespace {
 Player* active = nullptr;
-TimerID registered = TIMERID_INVALID;
 bool listening = false;
-int cancellations = 0;
 int stops = 0;
 
 void check(bool condition, const char* stage) {
@@ -57,55 +55,55 @@ void XServerStopListener() {
 Player* PlayerGetFirstInGame() { return active; }
 Player* PlayerGetNextInGame(const Player*) { return nullptr; }
 
-BOOL TimerExists(TimerID id) {
-    return id != TIMERID_INVALID && id == registered;
-}
-void TimerUnregister(TimerID id) {
-    check(TimerExists(id), "timer");
-    registered = TIMERID_INVALID;
-    ++cancellations;
-}
-
 int main() try {
     sanctuary::World world;
     check(world.load({4, 3, {{2, 1}}}), "load");
     SNetworkStart();
     check(SNetworkIsRunning(), "start");
+    int callbacks = 0;
     {
+        TimerSession timers;
         // Base construction and destruction must see an empty roster because
         // ClearFlags is virtual and only the derived type can service it.
         Encounter encounter;
         check(encounter.idTickTimer == TIMERID_INVALID && !encounter.dwFlags, "initial");
         Player guest{world.spawn_player({1, 1}).value(), true};
         RosterEntry membership(guest);
-        registered = 7;
-        encounter.idTickTimer = registered;
+        const auto on_due = [](TimerID, DataID, void* data) {
+            ++*static_cast<int*>(data);
+        };
+        const auto cancelled = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 80, &callbacks, on_due);
+        encounter.idTickTimer = cancelled;
+        const auto due = TimerRegister(DATAID_INVALID, TIMER_OWNER_NONE, 90, &callbacks, on_due);
+        check(TimerExists(cancelled) && TimerGetTime(due) == 90, "registration");
         encounter.dwFlags = 1;
         encounter.nStartPromptsOut = 1;
         encounter.nDeclinedInvites = 1;
         encounter.snoLastWaypointLevelArea = 42;
         for (int i = 0; i < 120; ++i) {
             world.step();
+            timers.advance(static_cast<uint32>(world.tick()));
+            check(callbacks == (world.tick() >= 90 ? 1 : 0), "dispatch");
             if (world.tick() == 30)
                 check(world.walk(guest.entity, 1, {1, 0}) == sanctuary::MoveResult::wall, "wall");
             if (world.tick() == 60) {
                 encounter.ResetState();
                 check(!guest.pending && !encounter.dwFlags && !encounter.nStartPromptsOut &&
                       !encounter.nDeclinedInvites && encounter.idTickTimer == TIMERID_INVALID &&
-                      encounter.snoLastWaypointLevelArea == -1 && cancellations == 1, "reset");
+                      encounter.snoLastWaypointLevelArea == -1 && !TimerExists(cancelled), "reset");
             }
             if (world.tick() == 90)
                 check(world.walk(guest.entity, 2, {0, 1}) == sanctuary::MoveResult::moved, "walk");
         }
-        check(world.despawn(guest.entity), "leave");
+        check(!TimerExists(due) && world.despawn(guest.entity), "leave");
     }
     SNetworkStop();
     SNetworkStop();
     world.stop();
     check(world.tick() == 120 && !world.running() && !SNetworkIsRunning() &&
-          stops == 1 && cancellations == 1, "shutdown");
+          stops == 1 && callbacks == 1, "shutdown");
     std::cout << "headless: passed ticks=" << world.tick()
-              << " timer_cancellations=" << cancellations << " listener=in-memory\n";
+              << " callbacks=" << callbacks << " cancelled=1 listener=in-memory\n";
     return 0;
 } catch (const std::exception& error) {
     std::cerr << "headless: failed " << error.what() << '\n';

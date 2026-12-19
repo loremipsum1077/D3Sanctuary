@@ -15,7 +15,7 @@ The default build stays independent. The optional [hybrid probe](HYBRID.md) comp
 
 ## Hybrid integration track
 
-The first Windows probe linked encounter state and network lifecycle code to a synthetic world. Next isolate timer ownership, allocation and clock services. Require a registered callback to fire at the expected tick, cancellation before dispatch and clean shutdown. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior before using it in a larger simulation.
+The Windows probe now runs recovered encounter, timer, data array and network lifecycle code in a synthetic world. The [timer integration](HYBRID.md) uses a host allocator and a single game context. Next trace actor teardown and the update queue, including which component cancels timers before owner removal. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior before using it in a larger simulation.
 
 ## Delivery sequence
 

@@ -1,21 +1,48 @@
+cmake_minimum_required(VERSION 3.18)
+if(CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  message(FATAL_ERROR "Use a separate private build directory for the headless probe.")
+endif()
 set(decomp_src "${D3_DECOMP_ROOT}/src")
 set(server "${decomp_src}/X/Server")
 if(NOT EXISTS "${server}/System/EncounterTypes.cpp")
   message(FATAL_ERROR "D3_DECOMP_ROOT must point to the root of NSDiablo3Decomp")
 endif()
 
+# Redirect only the console-facing includes. Quoted relative includes in
+# Timers.cpp take precedence over include directories on MSVC.
+set(timer_source "${server}/Timers.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${timer_source}")
+file(READ "${timer_source}" timer_body)
+foreach(header IN ITEMS ../Common/ActorCommonData.h ../Common/Game.h
+    ../Common/GameCommonData.h Actors/Actors.h SGame.h SGameManager.h)
+  string(FIND "${timer_body}" "#include \"${header}\"" header_offset)
+  if(header_offset EQUAL -1)
+    message(FATAL_ERROR "Unexpected Timers.cpp include layout. Review ${header} before building.")
+  endif()
+  string(REPLACE "#include \"${header}\"" "#include \"timer_host.hpp\"" timer_body "${timer_body}")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Timers.host.cpp"
+  CONTENT "@timer_body@" @ONLY)
+
 # Never install or link recovered objects into the standalone CLI.
-add_executable(d3_headless_probe
-  probe.cpp
+add_library(headless_timers STATIC
+  timer_host.cpp
+  "${CMAKE_CURRENT_BINARY_DIR}/Timers.host.cpp"
+  "${decomp_src}/X/Sigma/DataStructures/DataArraysTemplated.cpp")
+target_compile_features(headless_timers PUBLIC cxx_std_17)
+target_include_directories(headless_timers PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/adapter" "${decomp_src}" "${server}" "${CMAKE_CURRENT_SOURCE_DIR}")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+  target_compile_options(headless_timers PUBLIC "/FI${CMAKE_CURRENT_SOURCE_DIR}/msvc.hpp")
+endif()
+add_executable(d3_headless_probe probe.cpp
   "${server}/System/EncounterTypes.cpp"
   "${server}/Network/SNetwork.cpp")
-target_link_libraries(d3_headless_probe PRIVATE simulation)
-target_include_directories(d3_headless_probe PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/adapter" "${decomp_src}")
-if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-  target_compile_options(d3_headless_probe PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/msvc.hpp")
-endif()
+target_link_libraries(d3_headless_probe PRIVATE simulation headless_timers)
 if(BUILD_TESTING)
+  add_executable(timer_tests timer_tests.cpp)
+  target_link_libraries(timer_tests PRIVATE headless_timers)
+  add_test(NAME recovered_timers COMMAND timer_tests)
   add_test(NAME headless_probe COMMAND d3_headless_probe)
-  set_tests_properties(headless_probe PROPERTIES TIMEOUT 10)
+  set_tests_properties(headless_probe recovered_timers PROPERTIES TIMEOUT 10)
 endif()
