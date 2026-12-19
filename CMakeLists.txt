@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.16)
+project(D3Sanctuary VERSION 0.1.0 LANGUAGES CXX)
+add_library(simulation STATIC src/world.cpp)
+target_include_directories(simulation PUBLIC src)
+target_compile_features(simulation PUBLIC cxx_std_17)
+add_executable(d3sanctuary src/main.cpp)
+target_compile_definitions(d3sanctuary PRIVATE D3_VERSION="${PROJECT_VERSION}")
+find_package(Threads REQUIRED)
+target_link_libraries(d3sanctuary PRIVATE simulation Threads::Threads)
+install(TARGETS d3sanctuary RUNTIME DESTINATION bin)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(world_tests tests/world.cpp)
+  target_link_libraries(world_tests PRIVATE simulation)
+  add_test(NAME world COMMAND world_tests)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME management COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/management.py" $<TARGET_FILE:d3sanctuary>)
+  set_tests_properties(management PROPERTIES TIMEOUT 60)
+  add_test(NAME metadata COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+endif()

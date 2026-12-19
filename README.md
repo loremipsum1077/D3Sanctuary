@@ -2,6 +2,16 @@
 
 A planned standalone Diablo III game server for a PC client. The first playable milestone is one player entering a private world, moving, and leaving cleanly on loopback.
 
-**Status**  [Phase 1](docs/PC-COMPATIBILITY.md) is underway. No PC build has been verified to connect. The first decision is whether the selected retail PC build supports a custom endpoint and an authorized session handoff. A synthetic client can test the server independently.
+**Status**  The [server dependency map](docs/SERVER-DEPENDENCIES.md) guides the first independent C++ simulation. The Windows Release build has run a synthetic world for 120 ticks. [Retail compatibility](docs/PC-COMPATIBILITY.md) is a separate investigation. No retail build has been verified to connect.
 
-Read the [implementation plan](docs/PLAN.md) and [privacy rules](AGENTS.md). Keep NSDiablo3Decomp and NSD3Recomp in sibling checkouts. This repository contains no game files.
+Run the deterministic simulation after following the [build and install steps](docs/MANAGEMENT.md).
+
+```sh
+build/stage/bin/d3sanctuary simulate --json
+```
+
+One test marker moves four times in an 8 × 8 scene with zero players. The command exits after checking the final position and cleanup. It needs no game installation, configuration or running service.
+
+The [management CLI](docs/MANAGEMENT.md) builds independently and runs a synthetic process for launcher development. It opens no game endpoint. D3TownPortal will live in a separate repository.
+
+Read the [implementation plan](docs/PLAN.md) and [privacy rules](AGENTS.md). NSDiablo3Decomp is the behavior reference. NSD3Recomp is optional for comparison. Neither is required to build or run D3Sanctuary. This repository contains no game files.
