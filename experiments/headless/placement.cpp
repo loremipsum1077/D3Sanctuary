@@ -11,11 +11,22 @@
 #include "X/Common/SceneCommon.h"
 #include "X/Server/SWorld.h"
 #include "X/Server/SGameManager.h"
+#include "X/Common/Actors/ActorCollision.h"
 #include <cmath>
 #include "X/Common/TagMaps/MarkerTags.h"
 #include <limits>
 #include <stdexcept>
 
+void ActorCollisionInitializeForGame();
+void ActorCollisionDisposeForGame();
+void ActorCollisionInitializeForWorld(WorldCommonData&);
+void ActorCollisionDisposeForWorld(WorldCommonData&);
+void LocationSetBounds(SNO, WorldLocation&, const ActorDefinition*);
+void ACDsIntersectLineSeg(const WorldPlace&, const WorldPlace&, XPooledDataIDList&, uint32);
+void ACDsIntersectSphere(const WorldPlace&, WorldDistance, ACDID, XPooledDataIDList&, uint32);
+void ACDsCylinderIntersectCylinder(const WorldPlace&, WorldDistance, WorldDistance, ACDID,
+                                  XPooledDataIDList&, uint32);
+void ACDSetBoundingSphere(ActorCommonData&, const Sphere&);
 namespace {
 void require(bool ok, const char* why) {
     if (!ok) throw std::logic_error(why);
@@ -25,6 +36,7 @@ BOOL DefinitionCurrentlyPreCaching() { return FALSE; }
 }
 
 const Vector3D cgwpNull(0, 0, 0);
+int32 TagMapGetInt(const CTagMap*, uint32) { unsupported(); }
 #include "placement.inc"
 
 BOOL ACDWithinDistance(const ActorCommonData&, const ActorCommonData&, float);
@@ -40,6 +52,7 @@ void ActorFlagForDeletion(ActorID) { unsupported(); }
 void SWorldRemovePlayersAndFlagForDeletion(SWorldID) { unsupported(); }
 SGameGlobals& SGameGlobalsGet() { unsupported(); }
 
+DesktopGroup* gptGroupDefActor = nullptr;
 DesktopGroup* gptGroupDefScene = nullptr;
 DesktopGroup* gptGroupDefMarkerSet = nullptr;
 SWorld::SWorld() = default;
@@ -47,11 +60,10 @@ SWorld::~SWorld() = default;
 
 namespace {
 struct Fixture {
-    DesktopGroup scenes, markers;
+    DesktopGroup monsters{load_actor};
+    DesktopGroup scenes{load_scene}, markers{load_markers};
     GlobalSNOArray globals;
     SceneCommonData scene{};
-    SceneDefinition definition{};
-    MarkerSetDefinition marker{};
     NoSpawnCirclePool circles;
     NoSpawnNodePool nodes;
     SWorld& world;
@@ -88,34 +100,30 @@ Fixture::Fixture() : world(*SWorldGet(SGameManager::GameGet().ptSWorlds->Element
     scene.idSScene = static_cast<SSceneID>(12);
     scene.snoScene = 501;
     scene.transformWorld.Set(Quaternion(Vector3D(0, 0, 0), 1), Vector3D(100, 200, 0));
-    definition.tHeader.Initialize(scene.snoScene, FALSE, FALSE, FALSE, TRUE);
-    definition.aabbBounds.wp.Set(0, 0, 0);
-    definition.aabbBounds.wvExt.Set(128, 128, 8);
-    scene.aabbBoundsLocalLogical = definition.aabbBounds;
-    marker.tHeader.Initialize(601, FALSE, FALSE, FALSE, TRUE);
-    marker.nLabel = -1;
-    Circle circle;
-    circle.Set(Vector2D(32, 32), 4);
-    marker.tNoSpawnSet.Add_Tracked(circle);
-    definition.arMarkerSets.Add_Tracked(marker.tHeader.snoHandle);
-    require(scenes.insert(definition) && markers.insert(marker), "register definitions");
+    require(monsters.insert(801, actor_bytes(801, 1, 0.5f)) &&
+            scenes.insert(501, scene_bytes(501, 601)) &&
+            markers.insert(601, marker_bytes(601, 4)), "register definitions");
     circles.Initialize();
     nodes.Initialize();
     circles.SetBlockCount_Tracked(16);
     nodes.SetBlockCount_Tracked(16);
     current = this;
     sgtAppGlobals.ptGlobalSNOs = &globals;
+    gptGroupDefActor = &monsters;
     gptGroupDefScene = &scenes;
     gptGroupDefMarkerSet = &markers;
+    ActorCollisionInitializeForWorld(world.tWCD);
     world.tNoSpawnTree.Initialize();
 }
 
 Fixture::~Fixture() {
+    ActorCollisionDisposeForWorld(world.tWCD);
     world.tNoSpawnTree.Dispose();
     SGameManager::GameGet().ptSWorlds->ElementDeleteByID(world.id);
     nodes.Dispose();
     circles.Dispose();
     gptGroupDefMarkerSet = nullptr;
+    gptGroupDefActor = nullptr;
     gptGroupDefScene = nullptr;
     sgtAppGlobals.ptGlobalSNOs = nullptr;
     current = nullptr;
@@ -144,7 +152,19 @@ bool Fixture::place(ActorCommonData& actor, const WorldPlace& point) {
             if (dx*dx + dy*dy <= circle.wdRadius * circle.wdRadius) current->blocked = true;
         });
     if (blocked) return false;
-    ActorLocationInit(actor.tLocation, point, scene.transformWorld.q, 1);
+    if (!actor.IsInWorld()) {
+        ActorLocationInit(actor.tLocation, point, scene.transformWorld.q, 1);
+        auto& loc = actor.GetWorldLocation();
+        LocationSetBounds(actor.snoActor, loc, nullptr);
+        ActorCollisionInitialize(actor);
+        require(loc.ptSphereNode, "index actor");
+    } else {
+        auto& loc = actor.GetWorldLocation();
+        Sphere old = loc.wsBounds;
+        loc.transform.Set(scene.transformWorld.q, p);
+        LocationSetBounds(actor.snoActor, loc, nullptr);
+        ACDSetBoundingSphere(actor, old);
+    }
     return true;
 }
 }
@@ -153,7 +173,7 @@ SSceneID SceneCommonGetSceneIDFromWorldPlace(const WorldPlace& point, BOOL) {
     return current && current->contains(point) ? current->scene.idSScene : SSCENEID_INVALID;
 }
 
-// One synthetic tag and a point query stand in for asset tags and a sphere tree.
+// The synthetic sender has one active broadcast slot.
 void AIBroadcastUpdate(Actor&);
 void AIBroadcastSetActive(Actor&, BOOL);
 SNO ActorGetInheritedTagMapValueSNO(const Actor*, uint32 tag, uint32) {
@@ -162,17 +182,6 @@ SNO ActorGetInheritedTagMapValueSNO(const Actor*, uint32 tag, uint32) {
 float ActorGetInheritedTagMapValueFloat(const Actor*, uint32 tag, uint32) {
     require(tag == TAG_ACTOR_AI_BROADCAST_RADIUS_0, "broadcast radius tag");
     return 5.0f;
-}
-void ACDsCylinderIntersectSphere(const WorldPlace& center, WorldDistance radius,
-                                 ACDID ignore, XPooledDataIDList& hits, uint32 flags) {
-    require(flags == 7, "query flags");
-    auto* records = GameGetActiveGameCommonData().ptACDGlobals->ptACDs;
-    TDataArrayIterator<ActorCommonData> it;
-    while (auto* data = records->Iterate(it)) {
-        if (data->id == ignore || !data->IsInSWorldID(center.idSWorld)) continue;
-        if (Vector3D::DistanceSquared(center.wp, data->GetPlace().wp) <= radius * radius)
-            hits.AddTail_Tracked(data->id);
-    }
 }
 struct LooteeInfo;
 BOOL ConditionEvaluate(SNO condition, const Player*, ACDID, const LooteeInfo*) {
@@ -186,8 +195,91 @@ void AIStateMerge(ActorID target, SNO state, uint32 lifetime, ACDID source) {
     current->source = source;
 }
 
+static void malformed_checks() {
+    auto reject = [](DefinitionBytes bytes) {
+        DesktopGroup group(load_markers);
+        require(group.insert(601, std::move(bytes)), "stage malformed input");
+        try {
+            group.LockR(601, FALSE);
+        } catch (const std::logic_error&) {
+            require(!group.load_count() && !group.locks() && !group.evict(601), "failed load cached");
+            return;
+        }
+        throw std::logic_error("accepted malformed definition");
+    };
+    reject({});
+    reject(scene_bytes(601, 701));
+    reject(marker_bytes(602, 4));
+    reject(marker_bytes(601, -1));
+    reject(marker_bytes(601, std::numeric_limits<float>::quiet_NaN()));
+    auto bad = marker_bytes(601, 4);
+    bad[0] = 2;
+    reject(bad);
+    bad = marker_bytes(601, 4);
+    bad[15] = 255; // high byte of the block offset
+    reject(bad);
+    bad = marker_bytes(601, 4);
+    bad.pop_back();
+    reject(bad);
+    --bad[16]; // matching length, fractional circle
+    reject(bad);
+}
+
+static void collision_checks(const ActorCommonData& actor, const ActorCommonData& neighbor) {
+    WorldPlace probe = neighbor.GetPlace();
+    auto query = [&](ACDID ignore, uint32 mask, bool broad = false) {
+        XPooledDataIDList hits(MemoryPoolsGetDATAIDListPool());
+        auto fn = broad ? ACDsIntersectSphere : ACDsCylinderIntersectSphere;
+        fn(probe, 0.25f, ignore, hits, mask);
+        auto pos = hits.GetHeadPosition();
+        if (!pos) return ACDID_INVALID;
+        auto hit = static_cast<ACDID>(hits.GetNext(pos));
+        require(!pos, "duplicate hit");
+        return hit;
+    };
+    constexpr uint32 normal = 1u << ACTOR_SPHERE_TREE_NORMAL;
+    probe.wp.z += 0.5f;
+    probe.wp.x += 0.875f;
+    require(query(actor.id, normal, true) == neighbor.id &&
+            query(actor.id, normal) == ACDID_INVALID, "sphere candidate outside cylinder");
+    probe.wp.x -= 0.25f;
+    require(query(actor.id, normal) == neighbor.id &&
+            query(neighbor.id, normal) == ACDID_INVALID &&
+            query(actor.id, ACTOR_SPHERE_TREE_FLAGS_ALL ^ normal) == ACDID_INVALID, "collision filters");
+    XPooledDataIDList cylinders(MemoryPoolsGetDATAIDListPool());
+    ACDsCylinderIntersectCylinder(probe, 0.25f, 1, actor.id, cylinders, normal);
+    auto pos = cylinders.GetHeadPosition();
+    require(pos && cylinders.GetNext(pos) == neighbor.id && !pos, "cylinder overlap");
+    WorldPlace start = probe, end = probe;
+    start.wp.x -= 2;
+    end.wp.x += 2;
+    XPooledDataIDList line(MemoryPoolsGetDATAIDListPool());
+    ACDsIntersectLineSeg(start, end, line, normal);
+    pos = line.GetHeadPosition();
+    require(pos && line.GetNext(pos) == neighbor.id && !pos, "line through cylinder");
+    start.wp.z += 2;
+    end.wp.z += 2;
+    XPooledDataIDList above(MemoryPoolsGetDATAIDListPool());
+    ACDsIntersectLineSeg(start, end, above, normal);
+    require(above.IsEmpty(), "line above cylinder");
+    auto* worlds = SGameManager::GameGet().ptSWorlds;
+    auto other = worlds->ElementNew();
+    auto& empty = SWorldGet(other)->tWCD;
+    empty.idSWorld = other;
+    ActorCollisionInitializeForWorld(empty);
+    probe.idSWorld = other;
+    require(query(actor.id, normal) == ACDID_INVALID, "cross-world collision");
+    ActorCollisionDisposeForWorld(empty);
+    worlds->ElementDeleteByID(other);
+    require(query(actor.id, normal) == ACDID_INVALID, "expired world collision");
+    probe = neighbor.GetPlace();
+    probe.wp.Set(136, 236, 0);
+    require(query(actor.id, normal) == ACDID_INVALID, "stale sphere after move");
+}
+
 static void placement_checks(void (*run_ticks)(ActorID)) {
     require(gnActorTagCount > 0 && gnMarkerTagCount > 0, "tag tables");
+    malformed_checks();
     Fixture fixture;
     auto id = fixture.world.id;
     require(WorldCommonFindBySNO(402, TRUE) == id && sub_71007d5020(id) &&
@@ -198,8 +290,17 @@ static void placement_checks(void (*run_ticks)(ActorID)) {
             GlobalSNOGet(GLOBALSNO_UBER_BOSS_WORLD_01) == 401 &&
             sub_71007d4af0(401) && sub_71007d4b90(401) == 1 &&
             !sub_71007d4af0(402) && sub_71007d4b90(SNO_NONE) == -1, "world lookup");
-    require(!fixture.scenes.insert(fixture.definition) &&
+    require(!fixture.scenes.insert(501, scene_bytes(501, 602)) &&
             !fixture.scenes.LockR(601, TRUE), "duplicate and missing scene");
+    DesktopGroup invalidScene(load_scene);
+    require(invalidScene.insert(502, scene_bytes(502, 699)), "stage missing dependency");
+    bool dangling = false;
+    try {
+        invalidScene.LockR(502, FALSE);
+    } catch (const std::logic_error&) {
+        dangling = true;
+    }
+    require(dangling && !invalidScene.load_count() && !fixture.markers.locks(), "dangling marker");
     bool missing = false;
     try {
         ScopedMarkerSetDefinitionLockR absent(501);
@@ -210,12 +311,15 @@ static void placement_checks(void (*run_ticks)(ActorID)) {
     {
         ScopedSceneDefinitionLockR first(501);
         ScopedSceneDefinitionLockR second(501);
+        fixture.scene.aabbBoundsLocalLogical = first->aabbBounds;
+        require(!fixture.scenes.evict(501) && fixture.scenes.load_count() == 1, "pinned scene");
         require(first->tHeader.nLockCount == 2 && second->tHeader.snoHandle == 501 &&
                 fixture.scenes.locks() == 1, "nested scene lock");
     }
+    require(fixture.scenes.evict(501), "evict released scene");
     fixture.world.tNoSpawnTree.Populate(fixture.world);
     require(!fixture.scenes.locks() && !fixture.markers.locks() &&
-            !fixture.marker.tHeader.nLockCount && !fixture.definition.tHeader.nLockCount,
+            fixture.scenes.load_count() == 2 && fixture.markers.load_count() == 1,
             "definition release");
     auto& game = SGameManager::GameGet();
     auto* actors = game.ptActorGlobals->ptActors;
@@ -225,8 +329,11 @@ static void placement_checks(void (*run_ticks)(ActorID)) {
         actor->idACD = records->ElementNew();
         auto& data = ACDGet(actor->idACD);
         data.idOwner = actor->id;
+        data.tLocation.eActorLocation = AL_NONE;
         data.fIsAlive = TRUE;
-        data.eActorType = ACTORTYPE_MONSTER;
+        data.snoActor = 801;
+        ScopedActorDefinitionLockR definition(data.snoActor);
+        data.eActorType = definition->eType;
         return data;
     };
     auto& actor = spawn();
@@ -261,6 +368,8 @@ static void placement_checks(void (*run_ticks)(ActorID)) {
     target.wp.Set(106.5f, 205, 1);
     require(fixture.place(neighbor, target) && ACDWithinDistance(actor, neighbor, 5) &&
             ACDGetDistanceSquared(actor, neighbor, FALSE) == 25, "neighbor distance");
+    require(fixture.monsters.load_count() == 1 && !fixture.monsters.locks(), "shared actor bounds");
+    collision_checks(actor, neighbor);
     neighbor.fIsAlive = FALSE;
     AIBroadcastUpdate(sender);
     require(fixture.recipient == ACTORID_INVALID, "dead recipient");
@@ -278,6 +387,7 @@ static void placement_checks(void (*run_ticks)(ActorID)) {
     for (auto* data : {&actor, &neighbor}) {
         const auto owner = static_cast<ActorID>(data->idOwner);
         const auto common = data->id;
+        ActorCollisionDispose(*data);
         records->ElementDeleteByID(common);
         actors->ElementDeleteByID(owner);
         require(!ActorTryToGet(owner) && !ACDTryToGet(common), "expired actor");
@@ -295,8 +405,10 @@ void exercise_placement(void (*run_ticks)(ActorID)) {
     game.tGCD.ptACDGlobals = &records;
     auto& worlds = game.ptSWorlds;
     worlds = TDataArrayCreateTracked<SWorld, int>("Worlds", nullptr, 4);
+    ActorCollisionInitializeForGame();
     placement_checks(run_ticks);
-    require(!current && !gptGroupDefScene && !gptGroupDefMarkerSet &&
+    ActorCollisionDisposeForGame();
+    require(!current && !gptGroupDefActor && !gptGroupDefScene && !gptGroupDefMarkerSet &&
             !sgtAppGlobals.ptGlobalSNOs && WorldCommonFindBySNO(402, FALSE) == SWORLDID_INVALID,
             "world teardown");
     TDataArrayDispose(worlds);

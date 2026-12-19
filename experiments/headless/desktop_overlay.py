@@ -76,7 +76,7 @@ def desktop_flags(src, scratch, simde, port, *, offline=False):
                 raise ValueError(f"Review offline storage for {kind}")
             data = data.replace(field, f"alignas({kind}) unsigned char offline_{name}[sizeof({kind})];")
         overlay_file(header, data.encode())
-        for kind in ("Scene", "MarkerSet"):
+        for kind in ("Scene", "MarkerSet", "Actor"):
             header = f"X/Common/Definitions/{kind}Definition.h"
             data = (src / header).read_text(encoding="utf-8")
             declaration = f"extern {kind}GroupDef * gptGroupDef{kind};"

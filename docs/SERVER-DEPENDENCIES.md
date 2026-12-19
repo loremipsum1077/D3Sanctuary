@@ -113,9 +113,13 @@ At `ad7c5447`, the [offline executable](HYBRID.md#desktop-link-and-inventory) ex
 | Consumer | Recovered path | Host boundary |
 |---|---|---|
 | World queries | GlobalSNOGet, world iteration and server world lookup | A resident SNO array and one world without physics |
-| NoSpawnTree | Scene and marker read locks, circle transforms, pool allocation and rectangle queries | Resident definitions, one scene iterator and exact point test |
-| Actor placement | Actor and ACD arrays, ActorLocationInit, GetPlace and distance queries | Bounds checks and scene ID assignment |
-| AIBroadcast | Activation, recipient filtering and scheduling | Tag values, sphere candidate search and recording merge callback |
+| NoSpawnTree | Scene and marker read locks, circle transforms, pool allocation and rectangle queries | Binary fixture cache, one scene iterator and exact point test |
+| Actor placement | Actor and ACD arrays, ActorLocationInit, LocationSetBounds, GetPlace and distance queries | Bounds checks and scene ID assignment |
+| AIBroadcast | Activation, recipient filtering and scheduling | Tag values and recording merge callback |
 | GameTimersUpdate | Actor lookup, owner count and callback dispatch | Session clock and callback assertions |
 
-The full definition loader still needs storage, deserialization and cache services. The next spatial dependency is the actor sphere index used by the broadcast query. Test a nonzero actor radius and different worlds before replacing the point search.
+### Definition and collision dependencies
+
+- `Common/Definitions/Definitions.cpp` dispatches binary reads through type descriptors and a merged offset map. The fixture supplies a small schema for three groups. The recovered `sLoadSerializedTracked` in `Common/D3TypeDescriptor/D3DescribedType.cpp` calls `SNOFileLoadSerializedTracked` in `Common/SNO/SNOFiles.cpp` for separate array storage. The host reads bounded ranges from memory. General descriptor traversal, file discovery and archive access remain open.
+- `Common/ActorCommonData.cpp` calculates monster bounds from a locked actor definition. Item topology still requires inherited tag data. The host supplies initial transforms and explicitly updates the sphere after movement.
+- `Common/Actors/ActorCollision.cpp` owns per-world normal, fast-mover and item collections. `Sigma/DataStructures/XSphereArray.cpp` refreshes a dense array after changes and scans it for sphere candidates. `Sigma/Math/Intersect.cpp` performs the precise cylinder checks. The harness populates the normal collection and tests the other masks with empty collections.

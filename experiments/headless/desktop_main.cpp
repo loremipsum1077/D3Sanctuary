@@ -145,7 +145,7 @@ int main() try {
         check(!ThreadGlobals::TryToGet(), "thread teardown");
     }
     std::puts("desktop: passed sessions=2 ticks_per_session=120 actors_per_session=2 "
-              "placement=verified broadcast=verified callbacks=2 cancelled=2 listener=in-memory");
+              "cache=verified placement=verified collision=verified broadcast=verified callbacks=2 cancelled=2 listener=in-memory");
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "desktop: failed %s\n", error.what());

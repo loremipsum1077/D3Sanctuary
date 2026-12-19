@@ -157,7 +157,7 @@ python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --inve
 ./build/desktop/d3_desktop_headless.exe
 ```
 
-The builder compiles nine complete, unedited server translation units plus eight Common and Sigma units covering global SNOs, actor and marker tag tables, math, timing, random selection, pools and data arrays. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
+The builder compiles nine complete, unedited server translation units plus eleven Common and Sigma units covering collision, sphere arrays, intersections, global SNOs, actor and marker tag tables, math, timing, random selection, pools and data arrays. It requires a successful link and test run before copying the executable into ignored build storage. It uses the desktop header overlay, with two additional offline reservations in SGame.h. The pending join and account kick maps retain their size and alignment without constructing account records or protobuf messages. No code in this target may use those maps.
 
 | Server unit | Behavior exercised |
 |---|---|
@@ -173,9 +173,15 @@ The builder compiles nine complete, unedited server translation units plus eight
 
 The [desktop host](../experiments/headless/desktop_main.cpp) supplies one thread-local game context, clock advancement and two synthetic monsters per session. It checks teardown after each session. No sockets, player admission, navigation or combat run in this executable. The earlier hybrid probe still tests synthetic combat separately.
 
-The [placement fixture](../experiments/headless/placement.cpp) seeds a synthetic global SNO table and binds the two offline definition group pointers to a single-threaded [resident store](../experiments/headless/desktop_group.hpp). The [source selector](../experiments/headless/placement_sources.py) checks normalized file hashes before extracting reviewed ranges into temporary storage. These include the read and release paths adapted to that store, actor and world lookups, location initialization, tag defaults and distance calculations. Required missing records fail the run. Duplicate records, optional misses and nested read locks are tested.
+### Binary fixture loading and collision
 
-The host validates finite coordinates, world identity, scene bounds and exact point inclusion in the circles returned by the recovered tree. Rejected placements preserve the previous location. The broadcast uses synthetic tag values, a linear point search and a recording AI merge callback. It reaches a living neighbor five units away and skips dead and distant recipients. Asset loading, cache eviction, inherited tag resolution, collision volumes and AI state execution remain open.
+The [placement fixture](../experiments/headless/placement.cpp) seeds a synthetic global SNO table. Three offline group pointers route scene, marker set and actor requests to a [single-threaded cache](../experiments/headless/desktop_group.hpp). The [source selector](../experiments/headless/placement_sources.py) checks normalized file hashes before extracting reviewed methods into temporary storage. These include serialized block loading, read and release paths adapted to the cache, world lookups and actor bounds.
+
+The [loader](../experiments/headless/definition_loader.cpp) uses a private little-endian fixture format. Its 20-byte header holds version, group, SNO, block offset and byte count. Scenes add six floats for bounds before a list of marker IDs. Marker sets contain exclusion circles. A monster supplies one height and radius pair. The recovered block loader allocates the payload and calls a bounded memory reader. The host converts values into owned records and resolves scene references before cache insertion. Retail files and generic type descriptors remain outside this path.
+
+Tests reject truncated, mismatched and malformed records, invalid circles and missing dependencies. Nested reads reuse one record. Explicit eviction refuses pinned entries and releases unlocked records for lazy reload. The two actors share one decoded definition.
+
+The host checks finite positions, world and scene bounds and exact inclusion in spawn exclusion circles. Rejected placements preserve the previous location. Recovered `LocationSetBounds` computes actor volumes. The complete ActorCollision, XSphereArray and Intersect files handle movement updates and queries. Tests cover sphere candidates outside cylinders, cylinder and line hits, masks, ignored IDs, stale positions and separate worlds. The AI broadcast reaches a living neighbor five units away and skips dead and distant recipients. Tag values and the AI merge callback remain synthetic.
 
 ### Full server baseline
 
@@ -183,7 +189,7 @@ The optional diagnostic pass builds all 135 server files with the three temporar
 
 For Decomp `ad7c5447`, LINK reported **2,440 distinct unresolved symbols** across 8,317 symbol and object pairs. The builder checks the distinct count against LNK1120. The private `build/desktop/inventory.json` maps decorated names to readable signatures and referring source files. Family labels are heuristic. Keep the report local.
 
-A second diagnostic link adds the eight supporting units, the host heap and [platform bindings](../experiments/headless/desktop_platform.cpp) with selected Common and Sigma methods. It keeps the standard headers and excludes the fixture and partial Server methods. It resolved **46** symbols and introduced **0**, leaving **2,394**. The private `build/desktop/inventory-support.json` lists the support files, resolved and introduced names and remaining references. These counts describe the full diagnostic link. The smaller executable links cleanly.
+A second diagnostic link adds the eleven supporting units, the host heap and [platform bindings](../experiments/headless/desktop_platform.cpp) with selected Common and Sigma methods. It keeps the standard headers and excludes the fixture and partial Server methods. It resolved **67** symbols and introduced **0**, leaving **2,373**. The private `build/desktop/inventory-support.json` lists the support files, resolved and introduced names and remaining references. These counts describe the full diagnostic link. The smaller executable links cleanly.
 
 | External service | Referring server objects | Current desktop coverage |
 |---|---:|---|

@@ -1,31 +1,62 @@
 #pragma once
 #include <map>
+#include <memory>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
-// A single-threaded group of caller-owned definitions. No file loads or eviction.
+using DefinitionBytes = std::vector<uint8>;
+using DefinitionLoader = std::shared_ptr<void> (*)(SNO, const DefinitionBytes&);
+std::shared_ptr<void> load_actor(SNO, const DefinitionBytes&);
+DefinitionBytes actor_bytes(SNO actor, float height, float radius);
+std::shared_ptr<void> load_scene(SNO, const DefinitionBytes&);
+std::shared_ptr<void> load_markers(SNO, const DefinitionBytes&);
+DefinitionBytes scene_bytes(SNO scene, SNO marker);
+DefinitionBytes marker_bytes(SNO marker, float radius);
+
+// Single-threaded. Cache ownership outlives all scoped read locks.
 class DesktopGroup {
-    std::map<SNO, DefDataElement> entries;
+    struct Resident {
+        std::shared_ptr<void> record;
+        DefDataElement data{};
+    };
+    DefinitionLoader load;
+    std::map<SNO, DefinitionBytes> sources;
+    std::map<SNO, Resident> entries;
+    unsigned loads = 0;
     uint32 dwFlags = 0;
     int32 dwNumUniqueLocks = 0;
     const void* LockR(void* definition);
     template<bool ThreadSafe, bool Read>
     DefDataElement* sGet(SNO sno, BOOL, BOOL optional, BOOL) {
         static_assert(!ThreadSafe && Read);
-        auto it = entries.find(sno);
-        if (it != entries.end()) return &it->second;
-        if (!optional) throw std::logic_error("missing required definition");
-        return nullptr;
+        auto hit = entries.find(sno);
+        if (hit != entries.end()) return &hit->second.data;
+        auto source = sources.find(sno);
+        if (source == sources.end()) {
+            if (optional) return nullptr;
+            throw std::logic_error("missing required definition");
+        }
+        Resident next;
+        next.record = load(sno, source->second);
+        next.data.lpDefinitionBase = next.record.get();
+        auto& result = entries.emplace(sno, std::move(next)).first->second.data;
+        ++loads;
+        return &result;
     }
 public:
-    template<class Record>
-    bool insert(Record& record) {
-        const auto sno = record.tHeader.snoHandle;
-        if (sno < 0 || record.tHeader.nLockCount || record.tHeader.dwFlags & (1u << DH_IS_BAD_DATA_BIT))
-            return false;
-        DefDataElement entry{};
-        entry.lpDefinitionBase = &record;
-        return entries.emplace(sno, entry).second;
+    explicit DesktopGroup(DefinitionLoader loader) : load(loader) {}
+    bool insert(SNO sno, DefinitionBytes bytes) {
+        return sno >= 0 && sources.emplace(sno, std::move(bytes)).second;
     }
+    bool evict(SNO sno) {
+        auto it = entries.find(sno);
+        if (it == entries.end() ||
+            static_cast<RequiredDefinitionHeader*>(it->second.record.get())->nLockCount) return false;
+        entries.erase(it);
+        return true;
+    }
+    unsigned load_count() const { return loads; }
     int locks() const { return dwNumUniqueLocks; }
     const void* LockR(SNO sno, BOOL optional);
     void UnlockR(void*& definition);

@@ -18,7 +18,9 @@ UNITS = ("SMemoryPools.cpp", "Timers.cpp", "AI/BrainTranslate.cpp", "NoSpawnTree
          "sub_71007d4810.cpp", "sub_71007d4d20.cpp", "AI/AIBroadcast.cpp",
          "System/EncounterTypes.cpp", "Network/SNetwork.cpp")
 HOST = ("host_heap.cpp", "desktop_platform.cpp")
-SUPPORT = ("Common/TagMaps/ActorTags.cpp", "Common/TagMaps/MarkerTags.cpp",
+SUPPORT = ("Common/Actors/ActorCollision.cpp", "Sigma/DataStructures/XSphereArray.cpp",
+           "Sigma/Math/Intersect.cpp",
+           "Common/TagMaps/ActorTags.cpp", "Common/TagMaps/MarkerTags.cpp",
            "Common/GlobalSNO.cpp", "Sigma/Math/MathGeneral.cpp", "Sigma/Stopwatch.cpp",
            "Sigma/Random.cpp", "Sigma/MemoryPools.cpp", "Sigma/DataStructures/DataArraysTemplated.cpp")
 
@@ -88,7 +90,7 @@ def main():
         prepare_placement(src, scratch)
         sources = [server / unit for unit in UNITS]
         sources.extend(src / "X" / unit for unit in SUPPORT)
-        sources.extend(HERE / unit for unit in HOST + ("placement.cpp", "desktop_main.cpp"))
+        sources.extend(HERE / unit for unit in HOST + ("definition_loader.cpp", "placement.cpp", "desktop_main.cpp"))
         paths = {path.stem + ".obj": path for path in sources}
         compile_all(flags + ["/I", str(HERE), "/I", scratch] +
                     desktop_flags(src, scratch, args.simde, False, offline=True),

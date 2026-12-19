@@ -1,3 +1,6 @@
+#include "X/Sigma/Math/Triangle.h"
+#include "X/Sigma/Math/Matrix.h"
+#include "X/Common/Definitions/GameBalanceDefinition.h"
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/Definitions/ActorDefinition.h"
 #include "X/Common/TagMaps/ActorTags.h"
@@ -15,6 +18,7 @@
 #include <chrono>
 #include <new>
 
+#include "X/Common/TagMaps/Tags.h"
 #include "desktop_support.inc"
 
 Blizzard::Time::Nanosecond Blizzard::Time::Nanoseconds() {
@@ -33,3 +37,5 @@ namespace blzext {
 void* alloc(size_t size) { return ::operator new(size); }
 void free(void* ptr) { ::operator delete(ptr); }
 }
+
+XMemoryAllocatorInterface* AppGetCurrentMemoryInterface() { return nullptr; }
