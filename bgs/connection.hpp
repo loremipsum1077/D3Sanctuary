@@ -151,6 +151,13 @@ private:
             return handle_create_session(msg);
         if (hash == service_hash::kAccount && msg.header.method_id == 30)
             return handle_get_account_state(msg);
+        if (hash == service_hash::kConnection && msg.header.method_id == 5) {
+            // ConnectionService.KeepAlive is declared NO_RESPONSE: the client sends
+            // it periodically and expects nothing back. Replying (even an empty OK)
+            // is an unexpected message that makes the client treat the link as
+            // unhealthy ("Disconnected from Diablo Network"), so stay silent.
+            return {};
+        }
 
         char buf[96];
         std::snprintf(buf, sizeof(buf),

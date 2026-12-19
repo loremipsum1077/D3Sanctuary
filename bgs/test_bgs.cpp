@@ -320,6 +320,22 @@ int main() {
         CHECK(am.header.token == 2);
     }
 
+    // --- ConnectionService.KeepAlive (method 5) gets NO reply (NO_RESPONSE) ---
+    {
+        Session s;
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+        Header h;
+        h.service_id = 0; h.method_id = 5; h.token = 7;
+        h.service_hash = service_hash::kConnection;
+        auto frame = client_frame(ws::Binary, build_message(h, {}));
+        auto reply = s.feed(frame.data(), frame.size());
+        CHECK(reply.empty()); // silent: the client expects nothing back
+        CHECK(!s.closed());
+    }
+
     // --- an unknown service is logged and gets an empty OK ---
     {
         Session s;
