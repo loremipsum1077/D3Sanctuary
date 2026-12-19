@@ -15,6 +15,7 @@ public:
     void connect();          // Queue a new connection for the original listener.
     void join();             // Ask to join with the disposable hero.
     void finish_setup();     // Answer the setup message like the original client.
+    void finish_loading();   // Until this arrives the server holds the hero still.
     void move(float x, float y, float z, unsigned server_tick);
     void leave();            // Ask the server to log the hero out.
     void drop();             // Close the link without asking.
@@ -23,7 +24,7 @@ public:
 
     // What the server told this guest, not what the host can see in memory.
     std::map<std::string, unsigned> received;
-    bool setup = false, setup_done = false, refused = false;
+    bool setup = false, setup_done = false, quit = false;
     unsigned first_tick = 0, desyncs = 0, actors = 0;
     std::string hero;
     int player = -1;

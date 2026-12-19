@@ -31,6 +31,9 @@ XDecoder::Result DecodeMessage(GameMessageType type, void* out, uint32 size, XDe
 BOOL GetGameMessageTypeAndSize(GameMessageType type, const XTypeDescriptor*& descriptor, uint32& size,
                                const char*& label);
 
+// The counted base of every connection object. The console library owned it.
+bdReferencable::~bdReferencable() {}
+
 // Two byte queues. Each side only appends to one and drains the other.
 struct GuestLink {
     static constexpr size_t LIMIT = 32768;
@@ -90,6 +93,8 @@ private:
 
 std::mutex pending_mutex;
 std::deque<std::shared_ptr<GuestLink>> pending_links;
+
+struct LogoutContextMessage { RequiredMessageHeader header; int32 context; };
 
 // The disposable hero. It exists only in this process.
 constexpr const char* HERO_NAME = "Synthetic";
@@ -215,6 +220,11 @@ void Guest::finish_setup() {
     send(CMSG_FINISHED_GAME_SETUP, &message, sizeof message);
 }
 
+void Guest::finish_loading() {
+    SimpleMessage message{};
+    send(CMSG_LOAD_COMPLETE, &message, sizeof message);
+}
+
 void Guest::move(float to_x, float to_y, float to_z, unsigned server_tick) {
     ACDClientTranslateMessage message{};
     message.uTickBase = server_tick;
@@ -226,6 +236,10 @@ void Guest::move(float to_x, float to_y, float to_z, unsigned server_tick) {
 }
 
 void Guest::leave() {
+    // The original client starts a timer first. The server ignores a lone logout.
+    LogoutContextMessage timer{};
+    timer.context = LOGOUT_CONTEXT_SOLO;
+    send(CMSG_START_LOGOUT_TIMER, &timer, sizeof timer);
     SimpleMessage message{};
     send(CMSG_LOGOUT_NOW, &message, sizeof message);
 }
@@ -272,7 +286,7 @@ void Guest::receive(int type, const void* message) {
     GetGameMessageTypeAndSize(static_cast<GameMessageType>(type), descriptor, size, label);
     ++received[label ? label : std::to_string(type)];
     switch (type) {
-    case SMSG_QUIT: refused = true; break;
+    case SMSG_QUIT: quit = true; break;
     case SMSG_GAME_SETUP:
         setup = true;
         first_tick = static_cast<const GameSetupMessage*>(message)->dwFirstHeartbeat;

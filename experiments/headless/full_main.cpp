@@ -132,7 +132,7 @@ bool visit(SGameID game, bool ask) {
     stage("guest join");
     guest.connect();
     guest.join();
-    if (!wait_for(guest, [&] { return guest.setup || guest.refused || !guest.connected(); }) || !guest.setup)
+    if (!wait_for(guest, [&] { return guest.setup || guest.quit || !guest.connected(); }) || !guest.setup)
         return fail("the guest was not admitted");
     stage("guest setup");
     guest.finish_setup();
@@ -142,7 +142,16 @@ bool visit(SGameID game, bool ask) {
     if (!start.present) return fail("the server has no hero for the guest");
     std::printf("guest: hero=%s player=%d actors=%u x=%.1f y=%.1f z=%.1f\n", guest.hero.c_str(), guest.player,
                 guest.actors, guest.x, guest.y, guest.z);
+    // Scenes sleep until a player comes near, so their actors appear only now.
+    if (!population(game).actors || !guest.actors) return fail("no scene woke up around the guest");
     stage("guest movement");
+    guest.finish_loading();
+    if (!wait_for(guest, [&] { return inside(game, [] {
+            const Player* player = PlayerGetFirstInGame();
+            const ActorCommonData* actor = player ? ACDTryToGet(player->idPlayerACD) : nullptr;
+            return actor && !actor->IsImmobilized();
+        }); }))
+        return fail("the server never released the hero");
     bool moved = false;
     // The spawn point may face a wall, so try the four directions.
     for (int side = 0; side < 4 && !moved; ++side) {
@@ -161,11 +170,9 @@ bool visit(SGameID game, bool ask) {
     else guest.drop();
     if (!wait_for(guest, [&] { return !standing(game).present; })) return fail("the hero stayed behind");
     unsigned messages = 0;
-    for (const auto& [name, count] : guest.received) {
-        messages += count;
-        std::printf("guest: received %s=%u\n", name.c_str(), count);
-    }
-    std::printf("guest: left asked=%d messages=%u saves=%u\n", ask, messages, guest_hero_saves());
+    for (const auto& [name, count] : guest.received) messages += count;
+    std::printf("guest: left asked=%d messages=%u kinds=%zu saves=%u\n", ask, messages, guest.received.size(),
+                guest_hero_saves());
     return true;
 }
 
@@ -203,10 +210,6 @@ bool boot(uint32 ticks) {
         // the original start and dispose paths do.
         Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
         game = SGameInitializeGame(params, nullptr);
-        // Scenes sleep until a player comes near. Nobody can join yet, so use
-        // the original game option that keeps them awake.
-        if (game != SGAMEID_INVALID)
-            SGameManager::GameGet(game).tGCD.tTemplate.uFlags |= 1ull << GPF_KEEP_ALL_SCENES_ACTIVE;
     }
     if (game == SGAMEID_INVALID) return fail("no game");
     stage("ticks");
@@ -224,8 +227,8 @@ bool boot(uint32 ticks) {
     std::printf("game time: first=%u advanced=%u\n", first, elapsed);
     if (!created) return fail("the starting world was not created");
     if (elapsed < created + ticks) return fail("game time did not advance");
-    const Population found = population(game);
-    if (!found.worlds || !found.scenes || !found.actors) return fail("the starting world is empty");
+    const Population empty = population(game);
+    if (!empty.worlds || !empty.scenes) return fail("the starting world is empty");
     if (!visit(game, true) || !visit(game, false)) return false;
     stage("shutdown");
     {

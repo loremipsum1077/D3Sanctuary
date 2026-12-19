@@ -251,7 +251,7 @@ The linker reports what is missing and [the stub generator](../experiments/headl
 | Group | Count | Behavior |
 |---|---:|---|
 | Forwarded | 13 | The function exists, but its declaration differs in return type or class spelling. The console ABI ignores that and the Windows one does not. The call goes to the real function. |
-| Absent | 85 | Rendering, sound, menu and console party services in a [reviewed list](../experiments/headless/server_absent.txt). The body is empty and returns zero. |
+| Absent | 84 | Rendering, sound, menu and console party services in a [reviewed list](../experiments/headless/server_absent.txt). The body is empty and returns zero. |
 | Stub | 255 | Logs `unimplemented: <name>` with a call stack, then aborts. |
 | Zeroed data | 8 | Zero-initialized and listed at startup. |
 
@@ -259,13 +259,28 @@ The link finishes with **0** unresolved symbols. The bulk inventory above had 86
 
 ### What runs
 
-The original startup completes. All startup subsystems initialize, the archives and hotfix patches load and the in-memory listener starts. One game is created and the application's own server thread updates it. The starting world is generated from the game data with 289 scenes. Markers then create about 2,477 actors, including monsters with rolled loot. The run continues for 120 ticks after the world appears, then disposes the game and stops the listener. Six repeated runs passed without reaching a stub. The actor count varied between 2,476 and 2,478.
+The original startup completes. All startup subsystems initialize, the archives and hotfix patches load and the in-memory listener starts. One game is created and the application's own server thread updates it. The starting world is generated from the game data with 289 scenes and runs for 120 ticks. Then a synthetic guest visits twice and the host disposes the game and stops the listener. Five runs in a row passed without reaching a stub.
 
-Three host choices affect what this proves.
+Two host choices affect what this proves.
 
-- Scenes normally sleep until a player is near. The host sets the original game option that keeps every scene awake, because nobody can join yet.
 - Preload lists skip fonts, textures, sounds, shaders and other kinds that only a client reads.
-- The host completes the queue of background loads before it creates a game. The client frame loop did this before. Fast definition locks return blank fallback data without an error while a record is still queued. The first attempts created an empty world for this reason, so the host now fails unless worlds, scenes and actors are all present.
+- The host completes the queue of background loads before it creates a game. The client frame loop did this before. Fast definition locks return blank fallback data without an error while a record is still queued. The first attempts created an empty world for this reason, so the host now fails unless the world has scenes and actors appear around the guest.
+
+### Synthetic guest
+
+The [guest](../experiments/headless/full_guest.cpp) uses an in-memory link instead of a socket. The original listener accepts the link as a normal remote connection. Both directions carry the recovered console message encoding with its packet framing. The hero is a level 1 barbarian built in memory. No save file is read or written.
+
+| Step | What the original server does |
+|---|---|
+| Join request | Resolves the account and hero, validates the request and admits the player |
+| Setup finished | Loads the hero, places it at the act's start point and sends the world, quests, inventory and nearby actors |
+| Loading finished | Removes the loading buff that holds the hero still |
+| One step | Checks speed, time and path, then moves the hero. The guest receives no correction. |
+| Logout | Saves the hero through the original save path, ends the session and frees the connection |
+| Rejoin | Loads the saved hero on a new connection and repeats the checks |
+| Lost connection | The second visit ends without a logout. The server saves and removes the hero on its own. |
+
+Scenes sleep until a player is near. The world holds no actors before the join and about 225 around the start point afterwards. The guest learned about 56 to 65 of them and decoded every message it received, from 65 to 71 kinds per visit. An earlier run kept every scene awake and created about 2,477 actors across the whole world.
 
 ### Blockers in the order they appeared
 
@@ -286,13 +301,18 @@ Three host choices affect what this proves.
 | 13 | Blank act definition and empty world | Host waits for preload |
 | 14 | Appearance buffers, streamed sounds and fonts in the full preload | Absent or skipped |
 | 15 | Online item blacklist and controller query while spawning | Absent |
+| 16 | Console library allocator and base class of connections | Host memory |
+| 17 | Application mode unset, so the server refuses to send | Set to the original dedicated server mode |
+| 18 | Party lookups for the account and hero | One synthetic hero |
+| 19 | Hero held still after joining | Guest reports that loading finished |
+| 20 | Logout ignored | Guest starts the logout timer first, as the original client does |
 
 ### Next to implement
 
-1. **A connection source.** `Console::Online::GameGetServerPendingConnection` is where the original listener asks for new connections. It currently returns nothing. A loopback transport plugs in here.
-2. **Player admission.** No player has joined, so the code for joining, hero loading, movement and replication has not run. Expect new stubs there. Use a synthetic hero.
-3. **More than one game.** `SGameManager::MAX_SGAMES` is 1 in this source. Plan for one process per game.
-4. **PC data and messages.** This boot reads console 2.7.7 data and uses console message types. Neither has been tested against a PC client.
+1. **PC data.** This boot reads console 2.7.7 data. Read the same definitions from a local PC installation and compare their formats.
+2. **PC messages.** The guest speaks the console encoding. The PC client uses its own message definitions and expects a retail login first. Nothing here has been tested against a PC client.
+3. **A real transport.** Replace the in-memory link with loopback TCP behind the same connection interface.
+4. **More than one player or game.** The party lookups describe one hero. `SGameManager::MAX_SGAMES` is 1 in this source, so plan for one process per game.
 
 ## Remaining dependencies
 
