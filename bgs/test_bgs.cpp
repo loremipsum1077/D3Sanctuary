@@ -1,0 +1,176 @@
+// Unit tests for the bgs transport. All synthetic bytes - no game, no network.
+// Includes the real Header bytes captured from the PC client's first message so
+// a regression would show up immediately.
+#include "bgs.hpp"
+#include "connection.hpp"
+#include "proto.hpp"
+#include "websocket.hpp"
+#include <cstdio>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+static int failures = 0;
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);          \
+            failures++;                                                          \
+        }                                                                        \
+    } while (0)
+
+static std::vector<uint8_t> hex(const std::string &h) {
+    std::vector<uint8_t> b;
+    for (size_t i = 0; i + 1 < h.size(); i += 2)
+        b.push_back(static_cast<uint8_t>(std::stoi(h.substr(i, 2), nullptr, 16)));
+    return b;
+}
+
+// A masked client->server WebSocket frame around `payload`.
+static std::vector<uint8_t> client_frame(uint8_t opcode, const std::vector<uint8_t> &payload) {
+    std::vector<uint8_t> f;
+    f.push_back(0x80 | opcode);
+    uint8_t mask[4] = {0x12, 0x34, 0x56, 0x78};
+    if (payload.size() < 126) {
+        f.push_back(0x80 | static_cast<uint8_t>(payload.size()));
+    } else {
+        f.push_back(0x80 | 126);
+        f.push_back((payload.size() >> 8) & 0xff);
+        f.push_back(payload.size() & 0xff);
+    }
+    for (int i = 0; i < 4; i++) f.push_back(mask[i]);
+    for (size_t i = 0; i < payload.size(); i++) f.push_back(payload[i] ^ mask[i & 3]);
+    return f;
+}
+
+int main() {
+    using namespace bgs;
+
+    // --- protobuf roundtrip ---
+    {
+        ProtoWriter w;
+        w.varint_field(1, 300);
+        w.fixed32_field(11, 0x65446991);
+        w.string_field(5, "BGS C++ SDK");
+        auto buf = w.take();
+        ProtoReader r(buf);
+        bool saw1 = false, saw11 = false, saw5 = false;
+        while (!r.done()) {
+            WireType wt;
+            uint32_t f = r.tag(wt);
+            if (f == 1) { CHECK(r.varint() == 300); saw1 = true; }
+            else if (f == 11) { CHECK(r.fixed32() == 0x65446991); saw11 = true; }
+            else if (f == 5) { CHECK(r.str() == "BGS C++ SDK"); saw5 = true; }
+            else r.skip(wt);
+        }
+        CHECK(saw1 && saw11 && saw5);
+    }
+
+    // --- WebSocket accept key (RFC 6455 example) ---
+    CHECK(ws::accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+
+    // --- real captured Header from the PC client's first message ---
+    // 2-byte length (0x000b) + 11 header bytes. Confirms it is
+    // ConnectionService (hash 0x65446991), method 1 (Connect), as a request.
+    {
+        auto cap = hex("000b" "0800100118005d91694465");
+        Message m = parse_message(cap);
+        CHECK(m.header.service_id == 0);
+        CHECK(m.header.method_id == 1);
+        CHECK(m.header.service_hash.has_value());
+        CHECK(m.header.service_hash.value() == service_hash::kConnection);
+    }
+
+    // --- build/parse a response roundtrip ---
+    {
+        Header req;
+        req.token = 42;
+        req.service_hash = service_hash::kConnection;
+        req.method_id = 1;
+        ConnectResponse resp;
+        resp.server_id.label = 1;
+        resp.server_id.epoch = 1000;
+        resp.client_id.label = 7;
+        resp.client_id.epoch = 1000;
+        resp.server_time = 1234;
+        auto frame = build_response(req, resp.serialize(), 0);
+        Message m = parse_message(frame);
+        CHECK(m.header.service_id == kResponseServiceId);
+        CHECK(m.header.token == 42);
+        CHECK(m.header.status.has_value() && m.header.status.value() == 0);
+        // body should hold the ConnectResponse; spot-check server_time (field 4).
+        ProtoReader r(m.body);
+        uint32_t server_time = 0;
+        while (!r.done()) {
+            WireType wt; uint32_t f = r.tag(wt);
+            if (f == 4 && wt == WireType::Fixed32) server_time = r.fixed32();
+            else r.skip(wt);
+        }
+        CHECK(server_time == 1234);
+    }
+
+    // --- end to end: a Session handles the upgrade and answers Connect ---
+    {
+        Session s;
+        std::vector<std::string> seen;
+        s.log = [&](const std::string &m) { seen.push_back(m); };
+
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nHost: us.actual.battle.net\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Protocol: v1.rpc.battle.net\r\n\r\n";
+        auto out = s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+        std::string resp(out.begin(), out.end());
+        CHECK(resp.find("101 Switching Protocols") != std::string::npos);
+        CHECK(resp.find("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") != std::string::npos);
+        CHECK(resp.find("v1.rpc.battle.net") != std::string::npos);
+        CHECK(!s.closed());
+
+        // Now a Connect request inside a masked binary frame.
+        Header h;
+        h.service_id = 0;
+        h.method_id = 1;
+        h.token = 5;
+        h.service_hash = service_hash::kConnection;
+        std::vector<uint8_t> body = hex("1801"); // small synthetic ConnectRequest
+        auto msg = build_message(h, body);
+        auto frame = client_frame(ws::Binary, msg);
+        auto reply = s.feed(frame.data(), frame.size());
+        CHECK(!reply.empty());
+        ws::Frame rf; size_t used = 0;
+        CHECK(ws::decode(reply, rf, used));
+        CHECK(rf.opcode == ws::Binary);
+        Message rm = parse_message(rf.payload);
+        CHECK(rm.header.service_id == kResponseServiceId);
+        CHECK(rm.header.token == 5);
+        bool logged_connect = false;
+        for (auto &l : seen)
+            if (l.find("ConnectionService.Connect") != std::string::npos) logged_connect = true;
+        CHECK(logged_connect);
+    }
+
+    // --- an unknown service is logged and gets an empty OK ---
+    {
+        Session s;
+        std::string note;
+        s.log = [&](const std::string &m) { if (m.find("unhandled") != std::string::npos) note = m; };
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+        Header h;
+        h.method_id = 3;
+        h.token = 9;
+        h.service_hash = 0xDEADBEEF;
+        auto frame = client_frame(ws::Binary, build_message(h, {}));
+        auto reply = s.feed(frame.data(), frame.size());
+        CHECK(!reply.empty());
+        CHECK(note.find("0xDEADBEEF") != std::string::npos);
+    }
+
+    if (failures == 0) std::printf("ALL BGS TRANSPORT TESTS PASSED\n");
+    else std::printf("%d CHECK(S) FAILED\n", failures);
+    return failures ? 1 : 0;
+}

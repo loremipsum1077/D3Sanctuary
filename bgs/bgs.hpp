@@ -1,0 +1,144 @@
+// Battle.net "bgs" RPC framing for the PC Diablo III client.
+//
+// After TLS + the WebSocket upgrade on port 1119, the client speaks a simple RPC:
+// each WebSocket binary frame carries one message made of
+//   [2-byte big-endian header length][Header protobuf][body protobuf]
+// where the Header names the target service (by hash on first contact), the
+// method, a correlation token, and the body size. The body is the method's
+// request/response protobuf.
+//
+// This models only the pieces we need to answer the opening handshake. Message
+// shapes follow the public Battle.net RPC design; this is our own code and
+// carries no third-party source and no game data.
+#pragma once
+#include "proto.hpp"
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace bgs {
+
+// Service hashes seen on the wire. ConnectionService's value was confirmed from a
+// real client capture (it is what the client sends in the Header on first
+// contact). Others are added as captures reveal them; unknown hashes are logged
+// by the dispatcher rather than guessed.
+namespace service_hash {
+constexpr uint32_t kConnection = 0x65446991; // bgs.protocol.connection.v1.ConnectionService
+}
+
+// A response carries this value in Header.service_id instead of a target service.
+constexpr uint32_t kResponseServiceId = 0xFE;
+
+struct Header {
+    uint32_t service_id = 0;
+    uint32_t method_id = 0;
+    uint32_t token = 0;
+    uint32_t size = 0; // body length in bytes
+    std::optional<uint32_t> status;
+    std::optional<uint32_t> service_hash;
+
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.varint_field(1, service_id);
+        if (method_id) w.varint_field(2, method_id);
+        w.varint_field(3, token);
+        w.varint_field(5, size);
+        if (status) w.varint_field(6, *status);
+        if (service_hash) w.fixed32_field(11, *service_hash);
+        return w.take();
+    }
+
+    static Header parse(const uint8_t *data, size_t n) {
+        Header h;
+        ProtoReader r(data, n);
+        while (!r.done()) {
+            WireType wt;
+            uint32_t f = r.tag(wt);
+            switch (f) {
+                case 1: h.service_id = static_cast<uint32_t>(r.varint()); break;
+                case 2: h.method_id = static_cast<uint32_t>(r.varint()); break;
+                case 3: h.token = static_cast<uint32_t>(r.varint()); break;
+                case 5: h.size = static_cast<uint32_t>(r.varint()); break;
+                case 6: h.status = static_cast<uint32_t>(r.varint()); break;
+                case 11: h.service_hash = r.fixed32(); break;
+                default: r.skip(wt); break;
+            }
+        }
+        return h;
+    }
+};
+
+struct Message {
+    Header header;
+    std::vector<uint8_t> body;
+};
+
+// Parses one bgs message from a WebSocket frame payload. Throws on a malformed or
+// truncated buffer.
+inline Message parse_message(const std::vector<uint8_t> &frame) {
+    if (frame.size() < 2) throw std::runtime_error("bgs: short frame");
+    size_t hlen = (static_cast<size_t>(frame[0]) << 8) | frame[1];
+    if (frame.size() < 2 + hlen) throw std::runtime_error("bgs: truncated header");
+    Message m;
+    m.header = Header::parse(frame.data() + 2, hlen);
+    size_t body_off = 2 + hlen;
+    size_t body_len = frame.size() - body_off;
+    // Header.size, when present, is authoritative for the body length.
+    if (m.header.size && m.header.size <= body_len) body_len = m.header.size;
+    m.body.assign(frame.data() + body_off, frame.data() + body_off + body_len);
+    return m;
+}
+
+// Serializes a bgs message (header length prefix + header + body). Sets the
+// header's size field to the body length.
+inline std::vector<uint8_t> build_message(Header header, const std::vector<uint8_t> &body) {
+    header.size = static_cast<uint32_t>(body.size());
+    std::vector<uint8_t> hdr = header.serialize();
+    std::vector<uint8_t> out;
+    out.push_back(static_cast<uint8_t>((hdr.size() >> 8) & 0xff));
+    out.push_back(static_cast<uint8_t>(hdr.size() & 0xff));
+    out.insert(out.end(), hdr.begin(), hdr.end());
+    out.insert(out.end(), body.begin(), body.end());
+    return out;
+}
+
+// Builds a response message for a request: echoes the token, marks it a response,
+// and carries an optional status (0 = ok).
+inline std::vector<uint8_t> build_response(const Header &request,
+                                           const std::vector<uint8_t> &body,
+                                           uint32_t status = 0) {
+    Header h;
+    h.service_id = kResponseServiceId;
+    h.token = request.token;
+    h.status = status;
+    return build_message(h, body);
+}
+
+// --- bgs.protocol.ProcessId { fixed32 label = 1; fixed32 epoch = 2; } ---
+struct ProcessId {
+    uint32_t label = 0;
+    uint32_t epoch = 0;
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.fixed32_field(1, label);
+        w.fixed32_field(2, epoch);
+        return w.take();
+    }
+};
+
+// --- bgs.protocol.connection.v1.ConnectResponse (minimal) ---
+// server_id (1), client_id (2), bind_result (3), server_time (4).
+struct ConnectResponse {
+    ProcessId server_id;
+    ProcessId client_id;
+    uint32_t server_time = 0; // unix seconds
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.message_field(1, server_id.serialize());
+        w.message_field(2, client_id.serialize());
+        w.fixed32_field(4, server_time);
+        return w.take();
+    }
+};
+
+} // namespace bgs

@@ -1,0 +1,109 @@
+// Battle.net "bgs" transport listener for the PC Diablo III client.
+//
+// Accepts a connection, runs the WebSocket upgrade, then speaks the bgs RPC and
+// answers ConnectionService.Connect (logging every other call so the login
+// sequence can be mapped). The per-connection logic is in connection.hpp and is
+// unit-tested separately; this file is only the socket plumbing and a loop.
+//
+// TLS: the retail client connects with wss:// (TLS) on port 1119. This listener
+// speaks plaintext WebSocket, so for a real-client test put a TLS terminator in
+// front of it on 1119 that forwards cleartext here (the project's Python test
+// listener already terminates TLS and can forward, or use a local stunnel with a
+// self-signed cert generated into ignored scratch - never commit the cert/key).
+// A native TLS front is a follow-up; this build needs no external libraries.
+//
+// No game data and no third-party source.
+#include "connection.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#ifdef _WIN32
+#define NOMINMAX
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using Socket = SOCKET;
+static constexpr Socket kInvalid = INVALID_SOCKET;
+static void close_socket(Socket s) { closesocket(s); }
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using Socket = int;
+static constexpr Socket kInvalid = -1;
+static void close_socket(Socket s) { close(s); }
+#endif
+
+namespace {
+
+bool send_all(Socket s, const uint8_t *data, size_t n) {
+    while (n) {
+#ifdef MSG_NOSIGNAL
+        int c = send(s, reinterpret_cast<const char *>(data), static_cast<int>(n), MSG_NOSIGNAL);
+#else
+        int c = send(s, reinterpret_cast<const char *>(data), static_cast<int>(n), 0);
+#endif
+        if (c <= 0) return false;
+        data += c;
+        n -= static_cast<size_t>(c);
+    }
+    return true;
+}
+
+void serve(Socket client) {
+    bgs::Session session;
+    session.log = [](const std::string &m) { std::printf("[bgs] %s\n", m.c_str()); };
+    uint8_t buf[8192];
+    while (!session.closed()) {
+        int n = recv(client, reinterpret_cast<char *>(buf), sizeof(buf), 0);
+        if (n <= 0) break;
+        auto out = session.feed(buf, static_cast<size_t>(n));
+        if (!out.empty() && !send_all(client, out.data(), out.size())) break;
+    }
+    std::printf("[bgs] connection closed\n");
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    unsigned short port = 1119;
+    if (argc > 1) port = static_cast<unsigned short>(std::atoi(argv[1]));
+
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        std::fprintf(stderr, "WSAStartup failed\n");
+        return 1;
+    }
+#endif
+
+    Socket listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (listener == kInvalid) {
+        std::fprintf(stderr, "socket() failed\n");
+        return 1;
+    }
+    int yes = 1;
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // local only
+    addr.sin_port = htons(port);
+    if (bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 ||
+        listen(listener, 8) != 0) {
+        std::fprintf(stderr, "could not listen on 127.0.0.1:%u\n", port);
+        close_socket(listener);
+        return 1;
+    }
+    std::printf("bgs transport listening on 127.0.0.1:%u (plaintext; put TLS in front)\n", port);
+
+    for (;;) {
+        Socket client = accept(listener, nullptr, nullptr);
+        if (client == kInvalid) continue;
+        std::printf("[bgs] client connected\n");
+        serve(client);
+        close_socket(client);
+    }
+}

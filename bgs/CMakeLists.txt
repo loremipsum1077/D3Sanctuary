@@ -1,0 +1,20 @@
+# Battle.net "bgs" transport for the PC client. Kept as its own small project so
+# it builds independently; wire it into the root build once the surrounding
+# server work settles.
+#
+#   cmake -S . -B build && cmake --build build && ctest --test-dir build
+cmake_minimum_required(VERSION 3.16)
+project(bgs_transport LANGUAGES CXX)
+
+add_executable(bgs_server bgs_server.cpp)
+target_compile_features(bgs_server PUBLIC cxx_std_17)
+if(WIN32)
+  target_link_libraries(bgs_server PRIVATE ws2_32)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(bgs_tests test_bgs.cpp)
+  target_compile_features(bgs_tests PUBLIC cxx_std_17)
+  add_test(NAME bgs COMMAND bgs_tests)
+endif()
