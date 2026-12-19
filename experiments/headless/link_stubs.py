@@ -19,17 +19,76 @@ def classify(symbol, readable):
     return "data"
 
 
+def signature(readable):
+    """Reduce a readable function name to what the original console ABI compares.
+
+    It ignores the return type and whether a type is a class, struct or enum."""
+    match = re.search(r"__(?:cdecl|vectorcall) ([^(]+\(.*)$", readable)
+    if not match:
+        return None
+    text = re.sub(r"\b(?:class|struct|enum|union) ", "", match[1].replace(" __ptr64", ""))
+    return re.sub(r"\s*\*\s*const\b", " *", text).replace(" ", "")
+
+
+def find_aliases(missing, defined):
+    """Pair missing functions with the one definition that differs only in spelling.
+
+    Both arguments map decorated to readable names."""
+    bodies = {}
+    for symbol, readable in defined.items():
+        bodies.setdefault(signature(readable), set()).add(symbol)
+    aliases = {}
+    for symbol, readable in missing.items():
+        key = signature(readable) if classify(symbol, readable) == "code" else None
+        matches = bodies.get(key, set()) - {symbol} if key else set()
+        if len(matches) == 1:
+            aliases[symbol] = matches.pop()
+    return aliases
+
+
+def read_absent(text):
+    """Read the reviewed list of services that a server does not have."""
+    names = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+    if len(names) != len(set(names)):
+        raise ValueError("Repeated name in the absent service list")
+    return set(names)
+
+
+def find_absent(symbols, names):
+    """Select missing functions on that list. A zero result must fit in a register."""
+    found = {}
+    for symbol, readable in symbols.items():
+        match = re.search(r"^(.*)__(?:cdecl|vectorcall) ([^(]+)\(", readable)
+        if classify(symbol, readable) != "code" or not match or match[2] not in names:
+            continue
+        result = match[1].strip()
+        if result.endswith("&") or re.search(r"\b(?:class|struct) [^*]*$", result):
+            raise ValueError(f"{match[2]} returns an object and needs a real body")
+        found[symbol] = match[2]
+    return found
+
+
 def quote(text):
     if any(ord(char) < 32 or ord(char) > 126 for char in text):
         raise ValueError("Unexpected character in a symbol name")
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def generate(symbols):
-    """Return assembly that defines every symbol in a {decorated: readable} map."""
+def generate(symbols, aliases=None, absent=()):
+    """Return assembly that defines every symbol in a {decorated: readable} map.
+
+    Aliases forward to an existing body instead of stopping the process. Absent
+    services return zero."""
     code, data, names, listed = [], [], [], []
     for i, (symbol, readable) in enumerate(sorted(symbols.items())):
         kind = classify(symbol, readable)
+        if aliases and symbol in aliases:
+            code += [f"    .globl {quote(symbol)}", f"{quote(symbol)}:", f"    jmp {quote(aliases[symbol])}"]
+            continue
+        if symbol in absent:
+            code += [f"    .globl {quote(symbol)}", f"{quote(symbol)}:", "    xorps %xmm0, %xmm0",
+                     "    xorl %eax, %eax", "    ret"]
+            continue
         names += [f"stub_name_{i}:", f"    .asciz {quote(readable)}"]
         if kind == "data":
             data += ["    .p2align 4", f"    .globl {quote(symbol)}", f"{quote(symbol)}:",

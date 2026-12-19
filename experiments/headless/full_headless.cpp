@@ -27,49 +27,30 @@ namespace nn::oe {
 nn::settings::LanguageCode GetDesiredLanguage() { return {"en-US"}; }
 }
 
-// The startup table names these client services. A server has no window, sound,
-// input, store or local profile, so each pair has nothing to start or stop.
-#define NO_SERVICE(start, stop) void start() {} void stop() {}
-#define NO_APP_SERVICE(name) NO_SERVICE(name##InitializeForApp, name##DisposeForApp)
-NO_APP_SERVICE(ProfUI)
-NO_APP_SERVICE(UI)
-NO_APP_SERVICE(Font)
-NO_APP_SERVICE(CPlayer)
-NO_APP_SERVICE(CPlayerInput)
-NO_APP_SERVICE(Cutscenes)
-NO_SERVICE(ImageCompressAPIInitialize, ImageCompressAPIDispose)
-NO_SERVICE(ImageCollectionsInitialize, ImageCollectionsDispose)
-namespace UIConsole { NO_SERVICE(InitializeForApp, DisposeForApp) }
-namespace ChromaEffects { NO_SERVICE(InitializeForApp, DisposeForApp) }
-namespace Console::DLCManager { NO_SERVICE(InitializeForApp, DisposeForApp) }
-namespace Console::GamerProfile { NO_SERVICE(InitializeForApp, DisposeForApp) }
-namespace Console::NFP { NO_SERVICE(InitializeForApp, DisposeForApp) }
-namespace Console::Online { NO_SERVICE(InitializeForApp, DisposeForApp) }
-namespace Console::UpdateManager { NO_SERVICE(InitializeForApp, DisposeForApp) }
-class Hub { public: static void InitializeForApp(); static void DisposeForApp(); };
-void Hub::InitializeForApp() {}
-void Hub::DisposeForApp() {}
-class DominoWorld { public: static void InitializeForApp(); static void DisposeForApp(); };
-// Client ragdolls only. Server collision uses its own code.
-void DominoWorld::InitializeForApp() {}
-void DominoWorld::DisposeForApp() {}
-
 // The dedicated server runs in one language and owns no add-on content.
 #include "X/Common/Console/ConsoleLicenses.h"
 #include "X/Sigma/UnicodeText.h"
-class CRefString;
+#include "X/Common/SNO/SNOFiles.h"
+#include "BlizzardCore/Include/Blizzard/File.h"
 namespace UIOptions::Console {
 XLocale GetDefaultTextLocale() { return XLOCALE_ENGLISH_US; }
 XLocale GetDefaultAudioLocale() { return XLOCALE_ENGLISH_US; }
 }
 namespace Console::Utilities { XLocale GetSystemLanguage() { return XLOCALE_ENGLISH_US; } }
-namespace Console::DLCManager {
-bool GetLocaleContentLicense(XLocale, ConsoleLicense&) { return false; }
-bool GetLocaleContentIndex(XLocale, int64_t&) { return false; }
-bool GetLocaleAOCMountPath(XLocale, CRefString&) { return false; }
+// Report the language archives that ship beside the main ones.
+extern "C" bool sub_7100073850(XLocale locale) {
+    const CRefString path = CRefString().Format("%s\\%s_Common.%s", SNOFilesGetMPQPath().str(),
+                                                XLocaleToString(locale), SNOFilesGetMPQExtension());
+    return Blizzard::File::Exists(path.str()) != 0;
 }
-// Whether the console is set to the Japanese market, and its clock boost.
-extern "C" bool sub_7100073850(XLocale) { return false; }
+namespace Console::DLCManager {
+bool GetLocaleAOCMountPath(XLocale locale, CRefString& path) {
+    const bool found = sub_7100073850(locale);
+    path = found ? SNOFilesGetMPQPath() : CRefString();
+    return found;
+}
+}
+// The console clock boost during loading.
 extern "C" void sub_71000b3c50(bool) {}
 
 // No local console user exists, so no saved preferences can be opened.
@@ -82,15 +63,12 @@ static nn::Result no_user() {
     return result;
 }
 namespace nn::account {
-void Initialize() {}
 nn::Result OpenPreselectedUser(UserHandle*) { return no_user(); }
 nn::Result GetUserId(Uid*, const UserHandle&) { return no_user(); }
 }
 namespace nn::fs {
-bool IsSaveDataExisting(const nn::account::Uid&) { return false; }
 nn::Result MountSaveData(const char*, const nn::account::Uid&) { return no_user(); }
 }
-namespace nn::diag { bool IsDebuggerAttached() { return false; } }
 
 #include "full_stubs.hpp"
 namespace Blizzard::Process { void Sleep(uint32 milliseconds) { pause_milliseconds(milliseconds); } }
@@ -100,4 +78,19 @@ namespace Blizzard::Process { void Sleep(uint32 milliseconds) { pause_millisecon
 void ReportLocalizedError_MpqOpenError(int) {
     std::fprintf(stderr, "boot: stopped stage=%s reason=game archives are missing or unreadable\n", current_stage());
     end_process(4);
+}
+
+// Nothing is being drawn, so a flush always succeeds.
+BOOL CGameAsyncRenderFlush() { return TRUE; }
+
+// Shared code keeps a client game record even when no client runs. These read
+// the record that the recovered startup allocates.
+#include "X/Client/CGame.h"
+GameCommonData& CGameGetGameCommonData() { return CGameGet().tGCD; }
+CGameGlobals* CGameGlobalsTryToGet() { return CGameGet().ptCGameGlobals; }
+CGameGlobals& CGameGlobalsGet() { return *CGameGet().ptCGameGlobals; }
+void CGameGlobalsInit(const GameParams& params) {
+    CGame& game = CGameGet();
+    game.tGameStartParams = params;
+    game.ptCGameGlobals = static_cast<CGameGlobals*>(SigmaMemoryNew(sizeof(CGameGlobals), 4, nullptr, TRUE));
 }

@@ -6,7 +6,6 @@
 #include "NintendoSDK/Include/nn/socket/socket_Api.h"
 
 namespace nn::nifm {
-void Initialize() {}
 // Report no interface. The caller then falls back to the loopback address.
 Result GetCurrentPrimaryIpAddress(in_addr*) {
     Result result;
@@ -36,5 +35,4 @@ int InetPton(int, const char* text, void* output) {
     __builtin_memcpy(output, bytes, sizeof bytes);
     return 1;
 }
-hostent* GetHostByName(const char*) { return nullptr; }
 }

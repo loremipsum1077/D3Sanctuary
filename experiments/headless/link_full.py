@@ -7,11 +7,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 from desktop_overlay import desktop_flags
 from link_inventory import inventory
-from link_stubs import classify, generate
+from link_stubs import classify, find_absent, find_aliases, generate, read_absent
 from placement_sources import prepare_placement
 
 HERE = Path(__file__).resolve().parent
@@ -20,7 +21,7 @@ CONTRIB = "Contrib/Contrib/"
 # The application startup table registers every definition group, so a server
 # needs these original client units too.
 CLIENT = ("X/Client/Definitions/*.cpp", "X/Client/Prefetch.cpp", "X/Client/SNOPreload.cpp",
-          "X/Client/SNOManager.cpp",
+          "X/Client/SNOManager.cpp", "X/Client/ImageCollection.cpp",
           # Type descriptors and constants that the definition groups refer to.
           "X/Client/InterpolationScalar.cpp", "X/Client/InterpolationTrack.cpp",
           "X/Client/Gfx/GfxCommon.cpp", "X/Client/Gfx/GfxMaterial.cpp",
@@ -112,6 +113,23 @@ def unresolved(work, objects):
     return inventory(result.stdout.decode(errors="replace"), objects)
 
 
+def defined_names(work, executable, missing):
+    """Read the definitions that share a name with a missing function."""
+    wanted = {symbol.partition("@@")[0] for symbol in missing if symbol.startswith("?") and symbol[1] != "?"}
+    found = set()
+    for line in (work / (executable + ".map")).read_text(errors="replace").splitlines():
+        match = re.match(r"\s+[0-9a-f]{4}:[0-9a-f]{8}\s+(\?\S+)\s+[0-9a-f]{16}\s", line)
+        if match and match[1].partition("@@")[0] in wanted and match[1] not in missing:
+            found.add(match[1])
+    (work / "names.txt").write_text("\n".join(sorted(found)), encoding="ascii")
+    text = subprocess.run(["undname.exe", "names.txt"], cwd=work, check=True, capture_output=True,
+                          text=True, env={**os.environ, "VSLANG": "1033"}).stdout.splitlines()
+    readable = [line.strip() for line in text if "__cdecl " in line or "__vectorcall " in line]
+    if len(readable) != len(found):
+        raise ValueError("Review the undecorated definition names")
+    return dict(zip(sorted(found), readable))
+
+
 def build_full(flags, src, simde, output):
     work = output / "full"
     work.mkdir(parents=True, exist_ok=True)
@@ -147,16 +165,29 @@ def build_full(flags, src, simde, output):
     missing.pop("d3_stub_data", None)  # The generated file defines its own table.
     names = {symbol: entry["name"] for symbol, entry in missing.items()}
     kinds = {symbol: classify(symbol, name) for symbol, name in names.items()}
-    (work / "stubs.s").write_text(generate(names), encoding="ascii")
-    subprocess.run([*flags[:3], "/nologo", "/c", "/Fostubs.obj", "stubs.s"], cwd=work, check=True)
     executable = "d3_full_server.exe"
-    result = link(work, {**units, **extra, **host, "stubs.obj": "stubs"}, executable)
-    if result.returncode:
-        raise ValueError("Full link failed:\n" + result.stdout.decode(errors="replace")[:4000])
+
+    absent = find_absent(names, read_absent((HERE / "server_absent.txt").read_text(encoding="utf-8")))
+
+    def finish(aliases):
+        (work / "stubs.s").write_text(generate(names, aliases, absent), encoding="ascii")
+        subprocess.run([*flags[:3], "/nologo", "/c", "/Fostubs.obj", "stubs.s"], cwd=work, check=True)
+        result = link(work, {**units, **extra, **host, "stubs.obj": "stubs"}, executable)
+        if result.returncode:
+            raise ValueError("Full link failed:\n" + result.stdout.decode(errors="replace")[:4000])
+        return aliases
+
+    # The first link lists every definition. Forward what only differs in spelling.
+    finish({})
+    report["aliases"] = finish(find_aliases(names, defined_names(work, executable, names)))
+    report["absent"] = sorted(absent.values())
+    for symbol in {*report["aliases"], *absent}:
+        missing.pop(symbol)
+        kinds.pop(symbol)
     report["stubs"] = {symbol: {**entry, "kind": kinds[symbol]} for symbol, entry in missing.items()}
     (output / "full-link.json").write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
     count = list(kinds.values()).count
     print(f"full: linked units={len(core)} client_units={len(shared)} library_units={len(extra)} library_failures={len(skipped)} "
-          f"unresolved=0 stubs={len(kinds)} code={count('code')} data={count('data')} "
+          f"unresolved=0 forwarded={len(report['aliases'])} absent={len(absent)} stubs={len(kinds)} code={count('code')} data={count('data')} "
           f"imports={count('import')}", flush=True)
     return work / executable

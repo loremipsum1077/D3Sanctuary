@@ -1,0 +1,74 @@
+# Client services that a dedicated server does not have. The stub generator
+# gives each one an empty body that returns zero. Add a name only after checking
+# that zero means "nothing to do" to every caller. Anything else must stop.
+
+# Startup rows for client services.
+ProfUIInitializeForApp
+ProfUIDisposeForApp
+UIInitializeForApp
+UIDisposeForApp
+FontInitializeForApp
+FontDisposeForApp
+CPlayerInitializeForApp
+CPlayerDisposeForApp
+CPlayerInputInitializeForApp
+CPlayerInputDisposeForApp
+CutscenesInitializeForApp
+CutscenesDisposeForApp
+ClientInitializeForApp
+ClientDisposeForApp
+ImageCompressAPIInitialize
+ImageCompressAPIDispose
+UIConsole::InitializeForApp
+UIConsole::DisposeForApp
+ChromaEffects::InitializeForApp
+ChromaEffects::DisposeForApp
+Console::DLCManager::InitializeForApp
+Console::DLCManager::DisposeForApp
+Console::GamerProfile::InitializeForApp
+Console::GamerProfile::DisposeForApp
+Console::NFP::InitializeForApp
+Console::NFP::DisposeForApp
+Console::Online::InitializeForApp
+Console::Online::DisposeForApp
+Console::UpdateManager::InitializeForApp
+Console::UpdateManager::DisposeForApp
+Hub::InitializeForApp
+Hub::DisposeForApp
+# Client ragdoll interface. The server creates its collision worlds directly.
+DominoWorld::InitializeForApp
+DominoWorld::DisposeForApp
+
+# No network interface, console account, save data or add-on content.
+nn::nifm::Initialize
+nn::account::Initialize
+nn::fs::IsSaveDataExisting
+nn::diag::IsDebuggerAttached
+nn::socket::GetHostByName
+NetStatInit
+NetStatDispose
+Console::DLCManager::GetLocaleContentLicense
+Console::DLCManager::GetLocaleContentIndex
+
+# Loading screen and render thread.
+CGameLoadingScreenIsEnabled
+CGameLoadingScreenHasExpired
+CGameLoadingScreenIsBlackOnly
+CGameLoadingScreenCanProgress
+CGameLoadingScreenEnable
+CGameProgressLoadingScreen
+CGameServerLoadingPartRequired
+CGameServerLoadingPartCompleted
+CGameClientUpdateLock
+CGameClientUpdateUnlock
+
+# Sound banks and shaders that preloaded definitions would hand to a device.
+SoundPlatform::OnBankLoaded
+SoundPlatform::OnBankUnloaded
+SoundPlatform::Preload
+GfxCreatePixelShader
+GfxCreateVertexShader
+GfxDeletePixelShader
+GfxDeleteVertexShader
+GfxShaderStateBlockCreate
+GfxShaderStateBlockDispose
