@@ -209,6 +209,29 @@ A second diagnostic link adds the twelve supporting units, the host heap and [pl
 
 The largest sets of unresolved references belong to SPlayer.cpp (426), LuaScript/ScriptUtil.cpp (372), Actors/Actors.cpp (308), SGame.cpp (274) and Powers/SpellEffect.cpp (272). Counts overlap. Adding these numbers would count shared services more than once.
 
+## Bulk link inventory
+
+Run the following command in the same developer shell. It also runs the small desktop executable and both earlier inventory passes.
+
+```sh
+python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --bulk
+```
+
+At `ad7c5447` the compiler accepted 205 of 209 Common units and all 75 Sigma units. The VFS overlay preserves pointer-width map values and 64-bit integers across the Windows data model. It redirects one 64-bit cast in TypeExtensions.cpp and supplies an alloca compatibility header. Three console I/O units fail task layout assertions. Avenger.cpp fails DemonWare virtual-base layout assertions. These checks stay enabled.
+
+The bulk passes reuse whole objects and omit partial providers, offline class substitutions and the desktop entry point. They use the same 135 server objects as the server-only pass. Every row below compares against that baseline.
+
+| Providers | Server symbols resolved | Original still missing | New requirements | Total unresolved |
+|---|---:|---:|---:|---:|
+| Server alone | 0 | 2,440 | 0 | 2,440 |
+| Selected support and host | 95 | 2,345 | 0 | 2,345 |
+| Common and Sigma | 2,035 | 405 | 553 | 958 |
+| Common, Sigma and BlizzardCore | 2,076 | 364 | 530 | 894 |
+
+Eleven of twelve BlizzardCore sources compiled. Package_Util.cpp failed the Jobs::Job layout assertion. Compared with Common and Sigma alone, BlizzardCore satisfied 113 references and introduced 49. Remaining families include 251 classified as D3, 109 Nintendo, 56 Lua and 15 protobuf. These labels are heuristics. Review the actual providers before allocating platform work.
+
+The small executable remains the runtime test. The bulk link is diagnostic and cannot run until all references are satisfied. Keep `build/desktop/bulk-compile.json`, `inventory-bulk.json` and `inventory-core.json` local. They list compilation failures and the remaining symbols for the shared and BlizzardCore passes. A resolved symbol alone does not establish compatible layouts or correct behavior.
+
 ## Remaining dependencies
 
 The probe supplies a focused substitute for SGameManager, SigmaMemory and the server clock. The full SigmaMemory.cpp pulls in local, remote and virtual heaps and Nintendo SDK types. Next trace power ownership, timed effects and death event delivery. Verify each expression and its inputs before expanding the supported set.

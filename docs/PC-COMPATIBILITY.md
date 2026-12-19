@@ -1,6 +1,6 @@
 # Phase 1 — Retail PC compatibility
 
-**Decision**  Target Windows retail **2.8.0.99920** for the first local adapter. Use a personal installation and separate scratch data. Track actual connectivity separately. The reviewed material establishes a Blizzard-hosted play path. It leaves two independent requirements unresolved. Can the client select a local game endpoint? Can it establish an authorized session for that endpoint? A region selector alone cannot answer either question.
+**Decision**  Target Windows retail **2.8.0.99920** for the first local adapter. Use a personal installation and separate scratch data. Track actual connectivity separately. Track endpoint selection and session admission separately. A region selector alone establishes neither.
 
 ## Live desktop targets
 
@@ -21,7 +21,7 @@ curl -fsS https://us.version.battle.net/v2/products/d3/versions | python3 tools/
 
 | Step | Published evidence | What remains unknown |
 |---|---|---|
-| Startup | [Battle.net product requirements](https://kr.shop.battle.net/en-us/product/diablo-iii-eternal-collection) list internet access, a Battle.net account and the desktop app. | Whether an authorized local development mode exists for the target build. |
+| Startup | [Battle.net product requirements](https://kr.shop.battle.net/en-us/product/diablo-iii-eternal-collection) list internet access, a Battle.net account and the desktop app. | How this build selects its game endpoint and starts a session. |
 | Endpoint | [Global Play in patch 1.0.4](https://news.blizzard.com/en-us/article/7029347/patch-1-0-4-now-live) describes regional login and patch parity. | Whether a player can specify a local host and port. |
 | Discovery | [Patch 1.0.8](https://news.blizzard.com/en-gb/article/10039209/patch-1-0-8-now-live) describes public game search and matchmaking tags. | Whether a private server can participate in a supported discovery or direct join flow. |
 | Handoff | [Blizzard developer overview](https://news.blizzard.com/en-us/article/15318054/attention-web-developers) describes website sign-in and game data APIs. | No game-session creation or server handoff interface was identified in that overview. |
@@ -45,20 +45,56 @@ python3 -m unittest discover -s tools
 
 The checker looks for a Windows game executable or macOS game bundle marker, then reads the local .build.info manifest. It returns a candidate only when the active rows agree on a four-part version. It never runs the game or contacts a service. Missing markers, unsupported metadata and ambiguous versions return exit code 1. Confirm the candidate against the launcher before recording it. A stale manifest can describe a different build.
 
+## Windows data inventory
+
+Run `python3 tools/data_inventory.py "$D3_INSTALL"` against the same installation. On 2026-12-19 the active manifest and local CASC configuration agreed on Windows 2.8.0.99920. The reader found 16 nonempty index files and 16 nonempty data archives. It checks product, build name and the shape of root and encoding references. It emits counts and status without recording paths or identifiers. No scene has been decoded or compared.
+
+## Provisional game message comparison
+
+The supplied 2026-12-19 static comparison pairs Windows 2.8.0.99920 with Switch 2.7.7 at NSDiablo3Decomp `ad7c5447`. The Windows client was read as a file and never launched. The comparison used order, descriptor names, structure sizes and field lists because Windows lacked the console message labels. No executable bytes, dumps or generated tables accompany these notes. Windows results have not been independently reproduced. There is no earlier PC build in the comparison to separate platform changes from version changes.
+
+### Corrected lookup counts
+
+Run `python3 tools/message_counts.py ../NSDiablo3Decomp` to compare the enum in `Common/Networking/GameMessage.h` against `GetGameMessageTypeAndSize` in `ByteswapMessage.cpp`. The local check found **594** distinct Switch cases through 595, with only 15 absent. The supplied report counted 591 and classified three IDs as PC-only. All three have Switch cases with namespace-qualified descriptors, at lines 909 and 1026–1027. They are 39 (combat log entry), 387 (request promotion to public) and 388 (promotion to public). Lookup presence alone does not prove runtime delivery.
+
+Windows reportedly has 557 entries through 560. If the supplied ranges hold, all 557 are shared, 431 retain their ID and 126 move. This revises the original estimates of 554 shared and 428 unchanged. Do not extrapolate the mapping to other builds.
+
+| Switch IDs | Provisional Windows IDs |
+|---|---|
+| 1–434 | Same for shared entries. Exclude 15, 249 and 250. |
+| 436–505 | 435–504 |
+| 534–582 | 505–553 |
+| 589–595 | 554–560 |
+
+The 37 reported Switch-only IDs comprise camera controls 249 and 250, camera defaults 435, difficulty, mail, gifts and related features 506–533, and Amiibo 583–588. Windows reportedly leaves the two control IDs unused.
+
+### Layout observations
+
+The original comparison estimated that about 210 of 240 shared descriptor types matched apart from the header. Recheck that estimate with qualified names included. Sizes below describe structures in memory. Encoded lengths remain untested.
+
+| Area | Reported Windows difference from Switch |
+|---|---|
+| Header | Omits `nControllerIndex`. |
+| Player indices | Upper bound 7 instead of 3 in 20 types. Three bits instead of two is an inference. |
+| NewPlayerMessage | 18,504 versus 18,672 bytes. Omits the last seven fields from gamer tag through Amiibo timers, and boss kill flags. |
+| HirelingInfoUpdateMessage | 24 versus 104 bytes. Omits skills, items and player index. |
+| RiftJoinMessage | 20 versus 24 bytes. Omits `nPlayerKeyTiers`. |
+| Armory loadouts | Omits original item IDs and soul shard ID. |
+| TradeMessage | Five item slots versus four. |
+| UIElementMessage | Maximum value 17 versus 0. |
+
+The size of `RareItemNameMessage` and one colour field in `DebugDrawPrimMessage` were not compared. Switch `Common/Networking/Network.cpp` uses `CreateFieldHash` on message descriptors for a protocol fingerprint. Layout differences may affect compatibility. The Windows fingerprint and mismatch behavior remain unverified.
+
 ## Offline adapter work
 
 | Area | First check | Evidence still needed |
 |---|---|---|
-| Installation | Identify a single active build with the local checker. | Confirm the launcher version and read one versioned scene from accessible CASC data. |
-| Session and lobby | Exercise guest creation, world readiness, join and disconnect with synthetic identities on loopback. | Establish which component can authorize and hand off a local session for the target client. |
-| Game messages | Keep a platform and build identifier with each message definition. Test world entry, movement and correction with synthetic fixtures. | Verify desktop message identifiers and layouts independently. Neither parity nor a numbering difference follows from the console version alone. |
+| Installation | Identify a single active build with the local checker. | Confirm the launcher version and decode one versioned scene from local storage. |
+| Session and lobby | The in-process guest test checks readiness, admission, stale movement, disconnect and rejoin. | Verify loopback transport separately from retail session handoff. |
+| Game messages | Keep a platform and build identifier with each message definition. Test world entry, movement and correction with synthetic fixtures. | Reproduce the provisional Windows comparison and validate field encodings separately. |
 
 Report installation detection, data loading, offline adapter tests and retail joins as separate results. Keep the CLI retail capability disabled until a real join has been verified.
 
-## Conditions for a retail test
+## Retail test record
 
-1. Record the platform and complete version confirmed in the launcher.
-2. Document an authorized way to select the local endpoint and establish a session for that build. Identify who selects the game server and which component admits the guest.
-3. Only with both prerequisites, use an isolated loopback server. Record the last successful step from endpoint selection, session accepted, world loaded and movement acknowledged. Keep logs, identifiers and payloads private.
-
-Until then, use the synthetic peer to test server admission and replication independently. Keep its results in a separate row of the [plan](PLAN.md).
+For each build, record the launcher version, how the game endpoint was selected, which component admitted the guest and the last successful step. Distinguish session acceptance, world load and acknowledged movement. Keep identifiers, payloads and logs private. The current Windows retail result is **untested**. Track synthetic guest results independently in the [plan](PLAN.md).

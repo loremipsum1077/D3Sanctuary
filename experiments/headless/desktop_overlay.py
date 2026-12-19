@@ -8,6 +8,9 @@ EDITS = {
     "Contrib/Contrib/Zlib/zconf.h": ("unsigned long  uLong;", "unsigned long long  uLong;"),
     BLZ + "mutex.h": ("unsigned long __opaque[4]", "unsigned long long __opaque[4]"),
     BLZ + "semaphore.h": ("unsigned long __opaque[5]", "unsigned long long __opaque[5]"),
+    "X/Sigma/TypeDescriptor/TypeDescriptor.h": (
+        "unsigned long, unsigned long> MergedOffsetMap;",
+        "uintptr, uintptr> MergedOffsetMap;"),
     # Group the three signed bits with the adjacent byte-sized bool fields on MS ABI.
     "X/Common/ActorCommonData.h": ("int32 nPetOwner : 3;", "signed char nPetOwner : 3;"),
 }
@@ -52,7 +55,7 @@ def desktop_flags(src, scratch, simde, port, *, offline=False):
 
     def overlay_file(relative, data):
         original = src / relative
-        copy = Path(scratch) / original.name
+        copy = Path(scratch) / f"overlay_{len(roots)}_{original.name}"
         copy.write_bytes(data)
         roots.append({"type": "file", "name": original.as_posix(),
                       "external-contents": copy.as_posix()})
@@ -62,6 +65,16 @@ def desktop_flags(src, scratch, simde, port, *, offline=False):
         data = original.read_bytes()
         if data.count(old.encode()) != 1:
             raise ValueError(f"Review desktop layout adaptation for {relative}")
+        overlay_file(relative, data.replace(old.encode(), new.encode()))
+    for relative, old, new, count in (
+        ("X/Common/Achievements/AchievementsEngine/achievements_static_data.h",
+         "unsigned long", "uint64", 22),
+        ("X/Sigma/DataStructures/XVar.h", "long> m_val;", "long long> m_val;", 2),
+        (BLZ + "string.h", "long val);", "long long val);", 2),
+    ):
+        data = (src / relative).read_bytes()
+        if data.count(old.encode()) != count:
+            raise ValueError(f"Review integer widths for {relative}")
         overlay_file(relative, data.replace(old.encode(), new.encode()))
     header = "X/Server/LuaScript/ScriptEventParams.h"
     overlay_file(header, adapt_returns((src / header).read_text(encoding="utf-8")).encode())
@@ -85,6 +98,12 @@ def desktop_flags(src, scratch, simde, port, *, offline=False):
             binding = f'#include "desktop_group.hpp"\nextern DesktopGroup * gptGroupDef{kind};'
             overlay_file(header, data.replace(declaration, binding).encode())
     if port:
+        relative = "X/Sigma/TypeDescriptor/TypeExtensions.cpp"
+        data = (src / relative).read_bytes()
+        cast = b"GetU64(*(unsigned long *)&nDecodedVal,"
+        if data.count(cast) != 1:
+            raise ValueError("Review the 64-bit descriptor read")
+        overlay_file(relative, data.replace(cast, cast.replace(b"unsigned long", b"uint64")))
         for unit in PORTS:
             relative = "X/Server/" + unit
             overlay_file(relative, adapt_source(unit, (src / relative).read_text(encoding="utf-8")).encode())

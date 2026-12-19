@@ -29,8 +29,6 @@ def prepare_placement(src, scratch):
     methods += select("Sigma/TypeDescriptor/TypeExtensions.cpp",
                       "87eaa44ba3f2908b088f4bc583f7c99d397c0a0dc1be0d37219a43335bcda696",
                       (249, 263), (1962, 2099))
-    # MergedOffsetMap stores unsigned long, which is 32-bit on Windows.
-    methods = methods.replace(b"uintptr dwDummy;", b"unsigned long dwDummy;")
     methods += select("Common/Definitions/GameBalanceDefinition.cpp",
                       "dc343e7da8d3719588b515ad2d03ffb3bb6ecef1a6db8c9f910ddab81ebef1e4",
                       (838, 851), (874, 883))
