@@ -348,7 +348,7 @@ class Frames:
 class Session:
     def __init__(self, console, pc, log=print, actors=None):
         self.console, self.pc, self.log = console, pc, log
-        self.actors, self.hidden = actors, set()  # What the client can draw, and what it cannot.
+        self.actors, self.hidden, self.lacking = actors, set(), set()  # What the client can draw, and what it cannot.
         self.down, self.up = Translator(console, pc), Translator(pc, console)
         self.counts, self.join = Counter(), None
 
@@ -388,7 +388,8 @@ class Session:
         if len(value) < 2 or not isinstance(value[1], int):
             return False
         if self.actors and number in (PRELOAD_ACTOR, ENTER_ACTOR) and value[2] not in self.actors:
-            if value[1] not in self.hidden:
+            if value[2] not in self.lacking:
+                self.lacking.add(value[2])
                 self.log(f"hidden: actor {value[2]} is not in the PC game")
             self.hidden.add(value[1])
         found = value[1] in self.hidden
