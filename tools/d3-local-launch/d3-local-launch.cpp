@@ -14,9 +14,9 @@
 // hostnames the client uses for login all resolve to loopback (i.e. a hosts
 // redirect to our own machine is in place) - see require_loopback_only().
 //
-// This file contains no game code, no game bytes and no certificate. The one
-// location it changes is found at run time by scanning the loaded code for a
-// byte pattern; nothing about that location is hard-coded as an address.
+// This file contains instruction signatures for the supported client build,
+// but no game executable or certificate. Patch locations are found at run time;
+// nothing is hard-coded as an address.
 //
 // Build (Developer prompt):  cl /EHsc /O2 d3-local-launch.cpp
 //   or:                      clang++ -O2 d3-local-launch.cpp -o d3-local-launch.exe
@@ -24,6 +24,7 @@
 // Usage:
 //   d3-local-launch.exe --server 127.0.0.1 [--exe "<path to Diablo III64.exe>"]
 //                       [--guard [<loopback_guard.dll>]]
+//                       [--login-gate]
 //                       [--allow-missing-redirect] [-- <extra client flags>]
 //
 // --guard injects loopback_guard.dll into the client (default: next to this
@@ -92,6 +93,36 @@ static const Target kTargets[] = {
 // "mov al, 1 ; ret" - makes a verification routine report success. This is our
 // own instruction, written only into the process we launched.
 static const uint8_t kPatch[] = {0xB0, 0x01, 0xC3};
+
+// Single-byte relaxations applied for the local login flow (opt-in, --login-gate).
+//
+// The retail client's external-login handler refuses to fetch the login form
+// from a server whose challenge it does not already trust: on our loopback test
+// server it takes the "reject" branch and drops the connection before it ever
+// asks for the form. Each entry below flips exactly one conditional branch, so
+// the client instead proceeds to request the login form from the loopback
+// server. The bytes identify the branch by the surrounding instruction stream
+// (a relative call, so the pattern is the same at any load base); nothing is a
+// fixed address. Written only into the process we
+// launched, for the loopback-only test server.
+struct BytePatch {
+    const char *name;
+    bool required;
+    uint8_t sig[24];
+    int len;
+    int off;      // index within the match of the byte to change
+    uint8_t from; // expected original byte (sanity check)
+    uint8_t to;   // replacement
+};
+static const BytePatch kBytePatches[] = {
+    // CAuthHandler::OnExternalChallenge: mov rcx,[rbx+0x48]; add rcx,8;
+    // call <token-ok?>; test al,al; je <fetch-form>. Flip je -> jmp so the
+    // fetch-form path is always taken instead of the drop.
+    {"login-gate", true,
+     {0x48, 0x8B, 0x4B, 0x48, 0x48, 0x83, 0xC1, 0x08, 0xE8, 0x67, 0x13, 0x00,
+      0x00, 0x84, 0xC0, 0x74},
+     16, 15, 0x74, 0xEB},
+};
 
 static const char *kDefaultExe =
     "C:\\Program Files (x86)\\Diablo III\\x64\\Diablo III64.exe";
@@ -333,11 +364,35 @@ static bool apply_patch(HANDLE proc, uintptr_t at) {
     return true;
 }
 
+// Change a single byte at `at` in the target from `from` to `to`, verifying the
+// original matched first and the write took.
+static bool apply_byte(HANDLE proc, uintptr_t at, uint8_t from, uint8_t to) {
+    SIZE_T n = 0;
+    uint8_t cur = 0;
+    if (!ReadProcessMemory(proc, reinterpret_cast<void *>(at), &cur, 1, &n) ||
+        n != 1 || cur != from)
+        return false;
+    DWORD old = 0;
+    if (!VirtualProtectEx(proc, reinterpret_cast<void *>(at), 1,
+                          PAGE_EXECUTE_READWRITE, &old))
+        return false;
+    bool ok = WriteProcessMemory(proc, reinterpret_cast<void *>(at), &to, 1,
+                                 &n) &&
+              n == 1;
+    VirtualProtectEx(proc, reinterpret_cast<void *>(at), 1, old, &old);
+    FlushInstructionCache(proc, reinterpret_cast<void *>(at), 1);
+    if (!ok) return false;
+    uint8_t back = 0;
+    return ReadProcessMemory(proc, reinterpret_cast<void *>(at), &back, 1, &n) &&
+           back == to;
+}
+
 int main(int argc, char **argv) {
     std::string exe = kDefaultExe;
     std::string server;
     bool allow_missing = false;
     bool use_guard = false;
+    bool login_gate = false;
     std::string guard_dll;
     std::string extra;
 
@@ -346,6 +401,7 @@ int main(int argc, char **argv) {
         if (a == "--server" && i + 1 < argc) server = argv[++i];
         else if (a == "--exe" && i + 1 < argc) exe = argv[++i];
         else if (a == "--allow-missing-redirect") allow_missing = true;
+        else if (a == "--login-gate") login_gate = true;
         else if (a == "--guard") {
             use_guard = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') guard_dll = argv[++i];
@@ -411,6 +467,27 @@ int main(int argc, char **argv) {
         }
         printf("d3-local-launch: %s relaxed in memory.\n", tg.name);
         patched++;
+    }
+
+    if (login_gate) {
+        for (const BytePatch &bp : kBytePatches) {
+            uintptr_t at = find_sig(pi.hProcess, begin, end, bp.sig, bp.len);
+            if (!at) {
+                if (bp.required) {
+                    TerminateProcess(pi.hProcess, 1);
+                    fail("required login-gate signature not found "
+                         "(client version may differ)");
+                }
+                printf("d3-local-launch: %s not found (skipped).\n", bp.name);
+                continue;
+            }
+            if (!apply_byte(pi.hProcess, at + bp.off, bp.from, bp.to)) {
+                TerminateProcess(pi.hProcess, 1);
+                fail("could not apply login-gate change");
+            }
+            printf("d3-local-launch: %s relaxed in memory.\n", bp.name);
+            patched++;
+        }
     }
 
     printf("d3-local-launch: launched pid %lu, %d check(s) relaxed.\n",

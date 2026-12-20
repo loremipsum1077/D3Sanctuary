@@ -1,52 +1,45 @@
-# d3-local-launch
+# Local client launcher
 
-Starts a locally owned Diablo III client against our own offline test server.
+This Windows tool starts a locally owned Diablo III client against an offline
+test server on loopback. It applies changes only to the memory of the client it
+starts; it never modifies the installed executable. The source contains byte
+signatures for the tested client build, but no client binary or certificate.
 
-The retail client pins the Battle.net server certificate against its own signed
-trust list, so it drops the connection immediately after the TLS handshake when
-it reaches a server it does not recognise. For local protocol work we run our
-own copy of the client and relax that single trust check **in the memory of the
-process we start** — no file on disk is modified, and the client's TLS is
-otherwise untouched.
-
-The location to change is found at run time by scanning the loaded code for a
-byte pattern, so it is not tied to a fixed address and survives the OS loading
-the image at a random base. This program contains no game code, no game bytes
-and no certificate.
-
-## Safety
-
-This is **only** for an offline, loopback-only test server. A patched client
-pointed at the real service, or signed in with a real account, can get that
-account banned.
-
-The launcher refuses to run unless the client's login hostnames
-(`*.actual.battle.net`) all resolve to loopback — that is, a hosts-file redirect
-to `127.0.0.1` is active. This is a real check, not a comment: if any of those
-names resolves to a real address, the launcher aborts without starting the game.
+The guarded login flow has been tested with Diablo III 2.8.0.99920 and a
+synthetic account. With an empty hero list, the client reaches **Choose Your
+Class**. Character creation and entering a world remain separate work.
 
 ## Build
 
-From a Visual Studio Developer prompt:
+From a Visual Studio Developer PowerShell or Command Prompt:
 
-    cl /EHsc /O2 d3-local-launch.cpp
+```text
+cmake -S tools/d3-local-launch -B build/local-launch
+cmake --build build/local-launch --config Release
+```
 
-or with clang:
-
-    clang++ -O2 d3-local-launch.cpp -o d3-local-launch.exe
+This builds `d3-local-launch.exe` and `loopback_guard.dll` together. Keep the
+DLL beside the launcher, or pass its path after `--guard`.
 
 ## Use
 
-1. Redirect the login hostnames to your own machine (e.g. a temporary hosts-file
-   entry mapping `us.actual.battle.net` to `127.0.0.1`) and start your test
-   server listening on the Battle.net port.
-2. Run:
+Start your own loopback login server, then run:
 
-       d3-local-launch.exe --server 127.0.0.1
+```text
+d3-local-launch.exe --server 127.0.0.1 --guard --login-gate --exe "<path to Diablo III64.exe>"
+```
 
-   Add `--exe "<path>"` if the client is not at the default install location.
-   Append `-- <flags>` to pass extra flags through to the client.
+`--guard` redirects the client's login hostnames to loopback and blocks
+non-loopback connections from the client process. `--login-gate` enables the
+additional in-memory change needed for the synthetic login flow. The launcher
+stops if a required client signature is missing. Use fictional login
+credentials and a separate scratch save. The server must provide its own local
+TLS and login responses; this launcher does not run a server.
 
-The launcher starts the client paused, applies the in-memory change, then lets
-it run. You still enter a login at the client's own screen; use a throwaway, not
-a real account.
+Without `--guard`, the launcher requires the login hostnames to resolve to
+loopback through a local hosts-file redirect. `--allow-missing-redirect` is only
+for a fully offline setup where those names do not resolve at all.
+
+The changes are specific to the tested client build. A different build may
+require new signatures, and the launcher will stop if a required signature is
+not found.
