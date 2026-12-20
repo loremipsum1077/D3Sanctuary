@@ -1,7 +1,7 @@
 # The sanctuary_storage library: SQLite (see FetchSqlite.cmake) and the SQL files of the sql folder,
 # built into sql_files.hpp. Include this file from any project that opens the
 # saves (the management CLI, the login server). The full-link game server
-# builds the same pieces in experiments/headless/link_full.py.
+# builds the same pieces in game/link_full.py.
 include_guard(GLOBAL)
 get_filename_component(SANCTUARY_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 enable_language(C)
@@ -24,7 +24,7 @@ target_include_directories(sanctuary_storage PUBLIC
   "${SANCTUARY_SQLITE_SOURCE_DIR}"
   "${CMAKE_BINARY_DIR}/generated"
   "${SANCTUARY_ROOT}/src")
-# Keep these in step with SQLITE_DEFINES in experiments/headless/link_full.py.
+# Keep these in step with SQLITE_DEFINES in game/link_full.py.
 target_compile_definitions(sanctuary_storage PRIVATE
   SQLITE_DQS=0 SQLITE_OMIT_LOAD_EXTENSION SQLITE_OMIT_DEPRECATED SQLITE_THREADSAFE=1
   SQLITE_DEFAULT_MEMSTATUS=0 SQLITE_LIKE_DOESNT_MATCH_BLOBS)

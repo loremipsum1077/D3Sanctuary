@@ -7,7 +7,7 @@ will drive it through the JSON events below.
 ## Setup
 
 Build the programs from your own copies first ([PC compatibility](PC-COMPATIBILITY.md#playing-with-the-pc-client)):
-the login server (`bgs/`), the full-link game server (`experiments/headless/link_full.py`) and the guarded launcher
+the login server (`bgs/`), the full-link game server (`game/link_full.py`) and the guarded launcher
 (`tools/d3-local-launch`). Then write `play.json` in the data folder. Every path is absolute.
 
 ```json
@@ -29,8 +29,8 @@ the login server (`bgs/`), the full-link game server (`experiments/headless/link
 | Python | Optional, default `python`. |
 | LoginServer, GameServer, Launcher | Optional. By default `bgs/build/Release/bgs_server.exe`, `build/desktop/full/d3_full_server.exe` and `build/local-launch/Release/d3-local-launch.exe` under Checkout. |
 
-The first run makes the message tables in `generated/` from your own game server and client, which takes a few
-minutes. They are made again when either program changes.
+The first run makes the message tables and the PC actor list in `generated/` from your own game server and client,
+which takes a few minutes. They are made again when either program changes.
 
 ## Running
 
@@ -43,11 +43,10 @@ The programs start in this order. Each must accept a connection on its port befo
 
 | Id | Program | Port | Port with `--port-base N` |
 |---|---|---|---|
-| web | `bgs/loopback_auth.py` (web login) | 40100 | N+2 |
-| login | `bgs_server` | 11190 | N+1 |
+| login | `bgs_server`, which also serves the web login page on the web port | 11190, web 40100 | N+1, web N+2 |
 | tls | `bgs/tls_front.py` | 1119 | N |
 | game | `d3_full_server` | 6666 | N+4 |
-| gateway | `tools/pc_gateway.py` | 6665 | N+3 |
+| gateway | `d3sanctuary gateway` (this program) | 6665 | N+3 |
 | client | `d3-local-launch`, then the client it starts | | |
 
 `--port-base` needs `--no-client`, because the client always connects to 1119. Every program runs hidden, with its
@@ -86,6 +85,7 @@ With `--json`, play writes one JSON object per line while it works, then the ter
 | info, warning | The client build that was found, or why it was refused. |
 | ready | Everything answers. `clientPid` is left out with `--no-client`. |
 | client_exited | The client closed. Play stops the programs next. |
+| stub | The game server stopped at a generated stub, a function that is not recovered yet. `name` is the function and `stage` where the server was. Each one is also added to `stubs-reached.txt` in the data folder. |
 
 A failure ends with a terminal object that names the program in `service`, for example
 `{"code":"service_failed","service":"game",...}`. The log of that program tells why.

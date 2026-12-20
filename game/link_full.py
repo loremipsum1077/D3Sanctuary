@@ -16,7 +16,7 @@ from link_stubs import classify, find_absent, find_aliases, generate, read_absen
 from placement_sources import prepare_placement
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent
+ROOT = HERE.parent
 # Keep these in step with cmake/SanctuaryStorage.cmake.
 SQLITE_DEFINES = ("/DSQLITE_DQS=0", "/DSQLITE_OMIT_LOAD_EXTENSION", "/DSQLITE_OMIT_DEPRECATED",
                   "/DSQLITE_THREADSAFE=1", "/DSQLITE_DEFAULT_MEMSTATUS=0", "/DSQLITE_LIKE_DOESNT_MATCH_BLOBS")

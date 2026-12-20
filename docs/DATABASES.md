@@ -88,4 +88,4 @@ The build downloads the SQLite amalgamation (version in `cmake/FetchSqlite.cmake
 checks its SHA3-256 and keeps it in the build folder. It is never committed. Without internet access,
 set `SANCTUARY_SQLITE_DIR` to a folder holding `sqlite3.c` and `sqlite3.h` of the same release. SQLite is
 in the public domain. The full-link game server builds the same pieces in
-`experiments/headless/link_full.py`.
+`game/link_full.py`.

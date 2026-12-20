@@ -13,7 +13,7 @@ from link_inventory import inventory
 from placement_sources import prepare_placement
 
 HERE = Path(__file__).resolve().parent
-OUTPUT = HERE.parents[1] / "build" / "desktop"
+OUTPUT = HERE.parent / "build" / "desktop"
 UNITS = ("SMemoryPools.cpp", "Timers.cpp", "AI/BrainTranslate.cpp", "NoSpawnTree.cpp",
          "sub_71007d4810.cpp", "sub_71007d4d20.cpp", "AI/AIBroadcast.cpp",
          "System/EncounterTypes.cpp", "Network/SNetwork.cpp")

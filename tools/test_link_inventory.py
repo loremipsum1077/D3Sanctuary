@@ -2,7 +2,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-source = Path(__file__).resolve().parents[1] / "experiments/headless/link_inventory.py"
+source = Path(__file__).resolve().parents[1] / "game/link_inventory.py"
 spec = importlib.util.spec_from_file_location("link_inventory", source)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)

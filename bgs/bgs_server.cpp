@@ -10,11 +10,14 @@
 // front of it on 1119 that forwards cleartext here (the project's Python test
 // listener already terminates TLS and can forward, or use a local stunnel with a
 // self-signed cert generated into ignored scratch - never commit the cert/key).
-// A native TLS front is a follow-up; this build needs no external libraries.
+// On Windows, `d3sanctuary tls` is the native TLS front. The login server also
+// serves the local web page on --web-port (web.hpp).
 //
 // No game data and no third-party source.
 #include "connection.hpp"
 #include "environment.hpp"
+#include "web.hpp"
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -55,6 +58,62 @@ bool send_all(Socket s, const uint8_t *data, size_t n) {
         n -= static_cast<size_t>(c);
     }
     return true;
+}
+
+// One HTTP request on the web port: read the head and any body, answer, close.
+void serve_web(Socket client) {
+    std::string request;
+    char chunk[4096];
+    size_t head = std::string::npos;
+    while ((head = request.find("\r\n\r\n")) == std::string::npos) {
+        if (request.size() > 16384) return;
+        const int n = recv(client, chunk, sizeof chunk, 0);
+        if (n <= 0) return;
+        request.append(chunk, static_cast<size_t>(n));
+    }
+    const auto line_end = request.find("\r\n");
+    const auto first = request.substr(0, line_end);
+    const auto space = first.find(' '), second = first.find(' ', space + 1);
+    if (space == std::string::npos || second == std::string::npos) return;
+    const auto method = first.substr(0, space), path = first.substr(space + 1, second - space - 1);
+    // Read and drop the body, so the client sees its whole post taken.
+    size_t length = 0;
+    for (size_t at = line_end + 2; at < head;) {
+        const auto end = request.find("\r\n", at);
+        auto header = request.substr(at, end - at);
+        for (auto& c : header) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (header.rfind("content-length:", 0) == 0) length = std::strtoul(header.c_str() + 15, nullptr, 10);
+        at = end + 2;
+    }
+    std::string reply;
+    if (length > 65536) {
+        reply = bgs::web::response(413, "", "text/plain");
+    } else {
+        size_t have = request.size() - head - 4;
+        while (have < length) {
+            const int n = recv(client, chunk, sizeof chunk, 0);
+            if (n <= 0) return;
+            have += static_cast<size_t>(n);
+        }
+        reply = bgs::web::answer(method, path);
+    }
+    send_all(client, reinterpret_cast<const uint8_t*>(reply.data()), reply.size());
+}
+
+Socket listen_on(uint16_t port) {
+    Socket listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (listener == kInvalid) return kInvalid;
+    int yes = 1;
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // local only
+    addr.sin_port = htons(port);
+    if (bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || listen(listener, 8) != 0) {
+        close_socket(listener);
+        return kInvalid;
+    }
+    return listener;
 }
 
 struct Ports {
@@ -132,25 +191,31 @@ int main(int argc, char **argv) {
     }
 #endif
 
-    Socket listener = socket(AF_INET, SOCK_STREAM, 0);
-    if (listener == kInvalid) {
-        std::fprintf(stderr, "socket() failed\n");
+    // The web page first: the client opens it as soon as it logs on.
+    const Socket web = listen_on(ports.web);
+    if (web == kInvalid) {
+        std::fprintf(stderr, "could not listen on 127.0.0.1:%u\n", ports.web);
         return 1;
     }
-    int yes = 1;
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
+    std::thread([web] {
+        for (;;) {
+            const Socket client = accept(web, nullptr, nullptr);
+            if (client == kInvalid) continue;
+            std::thread([client] {
+                serve_web(client);
+                close_socket(client);
+            }).detach();
+        }
+    }).detach();
+    std::printf("web page on http://127.0.0.1:%u\n", ports.web);
 
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // local only
-    addr.sin_port = htons(port);
-    if (bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 ||
-        listen(listener, 8) != 0) {
+    const Socket listener = listen_on(port);
+    if (listener == kInvalid) {
         std::fprintf(stderr, "could not listen on 127.0.0.1:%u\n", port);
-        close_socket(listener);
         return 1;
     }
     std::printf("bgs transport listening on 127.0.0.1:%u (plaintext; put TLS in front)\n", port);
+    std::fflush(stdout);
 
     for (;;) {
         Socket client = accept(listener, nullptr, nullptr);

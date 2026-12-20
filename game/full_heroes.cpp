@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <exception>
 #include <memory>
-#include "../../src/storage/storage.hpp"
+#include "../src/storage/storage.hpp"
 
 namespace {
 namespace storage = sanctuary::storage;

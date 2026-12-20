@@ -38,7 +38,16 @@ struct Result {
 using Emit = std::function<void(const std::string& fields, const std::string& text)>;
 using Stop = std::function<bool()>;
 
-inline std::string quoted(const std::string& text) { return "\"" + text + "\""; }
+// A JSON string. Control characters are dropped.
+inline std::string json_string(const std::string& text) {
+    std::string out = "\"";
+    for (char c : text) {
+        if (static_cast<unsigned char>(c) < 0x20) continue;
+        if (c == '"' || c == '\\') out += '\\';
+        out += c;
+    }
+    return out + "\"";
+}
 
 struct Config {
     fs::path checkout, client, game_data, decomp, python = "python";
@@ -169,6 +178,38 @@ public:
     }
 
     Result run() {
+        try {
+            return start_all();
+        } catch (const Failure& failure) {
+            if (failure.result().service == "game") report_stub();
+            throw;
+        }
+    }
+
+    ~Launch() { shutdown(); }
+
+private:
+    // The game server stops at the first generated stub it reaches and names it
+    // in its log. Recovering that function is the next step for that path.
+    void report_stub() {
+        if (logs_.empty()) return;
+        const auto text = read_text(logs_ / "game.log");
+        static const std::regex found("unimplemented: ([^\\r\\n]{1,400}?) stage=([A-Za-z0-9_.-]{1,64})");
+        std::smatch match;
+        std::string name, stage;
+        for (auto at = text.cbegin(); std::regex_search(at, text.cend(), match, found); at = match[0].second) {
+            name = match[1].str();
+            stage = match[2].str();
+        }
+        if (name.empty()) return;
+        emit_("\"event\":\"stub\",\"name\":" + json_string(name) + ",\"stage\":" + json_string(stage),
+              "The game server reached a function that is not recovered yet: " + name);
+        // Keep a list of every stub reached, for the status page.
+        std::ofstream(options_.root / "stubs-reached.txt", std::ios::app) << utc_stamp() << '\t' << name << '\t'
+                                                                           << stage << '\n';
+    }
+
+    Result start_all() {
         step("check", "Checking the setup");
         config_ = read_config(options_.root);
         check();
@@ -177,20 +218,28 @@ public:
 
         const auto scripts = config_.checkout;
         const auto data = options_.root;
-        start("web", {config_.python, scripts / "bgs/loopback_auth.py", "--port", number(ports_.web)}, {},
-              ports_.web, 30s);
         start("login", {config_.login_server, number(ports_.login), "--web-port", number(ports_.web),
                         "--game-port", number(ports_.gateway)},
               {{"D3_DATA_DIR", utf8(data)}}, ports_.login, 30s);
+        // The login server also serves the web page the client opens at logon.
+        wait_for_port(ports_.web, 10s, "login");
+#ifdef _WIN32
+        // On Windows the TLS front is this program, through the system's SChannel.
+        start("tls", {self_path(), "tls", "--listen", number(ports_.tls), "--forward", number(ports_.login),
+                      "--certdir", fs::absolute(data / "tls")},
+              {}, ports_.tls, 60s);
+#else
         start("tls", {config_.python, scripts / "bgs/tls_front.py", "--listen", number(ports_.tls), "--forward",
                       number(ports_.login), "--certdir", data / "tls"},
               {}, ports_.tls, 60s);
+#endif
         start("game", {config_.game_server, config_.game_data},
               {{"D3_DATA_DIR", utf8(data)}, {"D3_SERVE_PORT", number(ports_.game)}}, ports_.game, 600s,
               config_.game_server.parent_path());
-        start("gateway", {config_.python, scripts / "tools/pc_gateway.py", tables_ / "console-messages.tsv",
-                          tables_ / "messages.tsv", attributes(), "--port", number(ports_.gateway), "--server",
-                          number(ports_.game), "--install", install()},
+        // The gateway is this program, started again in gateway mode.
+        start("gateway", {self_path(), "gateway", "--console", tables_ / "console-messages.tsv", "--pc",
+                          tables_ / "messages.tsv", "--attributes", attributes(), "--actors", tables_ / "pc-actors.txt",
+                          "--port", number(ports_.gateway), "--server", number(ports_.game)},
               {}, ports_.gateway, 120s);
 
         std::optional<Watched> client;
@@ -224,9 +273,6 @@ public:
         }
     }
 
-    ~Launch() { shutdown(); }
-
-private:
     struct Service {
         std::string id;
         std::unique_ptr<Child> child;
@@ -239,7 +285,7 @@ private:
     }
 
     void step(const char* id, const char* text) {
-        emit_("\"event\":\"step\",\"id\":" + quoted(id), text);
+        emit_("\"event\":\"step\",\"id\":" + json_string(id), text);
     }
 
     fs::path attributes() const { return config_.decomp / "src/X/Common/Attributes/FastAttributeDefs.inc"; }
@@ -256,9 +302,11 @@ private:
         };
         need(config_.login_server, "program_missing", "login");
         need(config_.game_server, "program_missing", "game");
-        for (const char* script : {"bgs/loopback_auth.py", "bgs/tls_front.py", "tools/pc_gateway.py",
-                                   "tools/pc_messages.py"})
+        for (const char* script : {"tools/pc_messages.py", "tools/pc_actors.py"})
             need(config_.checkout / script, "program_missing", "scripts");
+#ifndef _WIN32
+        need(config_.checkout / "bgs/tls_front.py", "program_missing", "tls");
+#endif
         need(attributes(), "decomp_missing", "gateway");
         if (!fs::is_directory(config_.game_data)) throw Failure("game_data_missing", 3, "game");
         need(config_.client, "client_missing", "client");
@@ -278,7 +326,7 @@ private:
         }
         client_hash_ = hash;
         if (build)
-            emit_("\"event\":\"info\",\"id\":\"client-build\",\"build\":" + quoted(build->version),
+            emit_("\"event\":\"info\",\"id\":\"client-build\",\"build\":" + json_string(build->version),
                   std::string("Client ") + build->version);
         const int ports[] = {ports_.tls, ports_.login, ports_.web, ports_.gateway, ports_.game};
         const char* names[] = {"tls", "login", "web", "gateway", "game"};
@@ -296,10 +344,14 @@ private:
         const auto server_size = fs::file_size(config_.game_server);
         const auto server_time = static_cast<long long>(fs::last_write_time(config_.game_server).time_since_epoch().count());
         const std::string stamp = client_hash_ + " " + std::to_string(static_cast<unsigned long long>(server_size)) + " " + std::to_string(server_time);
-        if (fs::is_regular_file(console) && fs::is_regular_file(pc) && read_text(stamp_file) == stamp) return;
+        const auto actors = tables_ / "pc-actors.txt";
+        if (fs::is_regular_file(console) && fs::is_regular_file(pc) && fs::is_regular_file(actors) &&
+            read_text(stamp_file) == stamp)
+            return;
         step("tables", "Preparing the message tables (first run, takes a few minutes)");
         fs::remove(console);
         fs::remove(pc);
+        fs::remove(actors);
         Job job;
         {
             Child writer({{config_.game_server, config_.game_data}, config_.game_server.parent_path(),
@@ -311,7 +363,12 @@ private:
                       config_.checkout / "tools", {}, logs_ / "tables-pc.log"},
                      job);
         wait_out(reader, 300s, "tables");
-        if (!fs::is_regular_file(console) || !fs::is_regular_file(pc)) throw Failure("tables_failed", 6, "tables");
+        Child lister({{config_.python, config_.checkout / "tools/pc_actors.py", install(), actors},
+                      config_.checkout / "tools", {}, logs_ / "tables-actors.log"},
+                     job);
+        wait_out(lister, 300s, "tables");
+        if (!fs::is_regular_file(console) || !fs::is_regular_file(pc) || !fs::is_regular_file(actors))
+            throw Failure("tables_failed", 6, "tables");
         std::ofstream(stamp_file, std::ios::binary | std::ios::trunc) << stamp;
     }
 
@@ -322,9 +379,18 @@ private:
             if (stop_()) throw Failure("stopped", 0);
             if (std::chrono::steady_clock::now() > end) throw Failure("service_timeout", 6, service);
             if (std::chrono::steady_clock::now() > next) {
-                emit_("\"event\":\"progress\",\"id\":" + quoted(service), "Still working");
+                emit_("\"event\":\"progress\",\"id\":" + json_string(service), "Still working");
                 next += 10s;
             }
+            std::this_thread::sleep_for(100ms);
+        }
+    }
+
+    void wait_for_port(uint16_t port, std::chrono::seconds limit, const char* id) {
+        const auto end = std::chrono::steady_clock::now() + limit;
+        while (!listening(port)) {
+            if (stop_()) throw Failure("stopped", 0);
+            if (std::chrono::steady_clock::now() > end) throw Failure("service_timeout", 6, id);
             std::this_thread::sleep_for(100ms);
         }
     }
@@ -343,7 +409,7 @@ private:
             if (stop_()) throw Failure("stopped", 0);
             if (std::chrono::steady_clock::now() > end) throw Failure("service_timeout", 6, id);
             if (std::chrono::steady_clock::now() > next) {
-                emit_("\"event\":\"progress\",\"id\":" + quoted(id), "Still starting");
+                emit_("\"event\":\"progress\",\"id\":" + json_string(id), "Still starting");
                 next += 10s;
             }
             std::this_thread::sleep_for(100ms);

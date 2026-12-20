@@ -197,7 +197,7 @@ Build the [full server](HYBRID.md#full-link-and-first-boot), the [login server](
 1. Build the [full server](HYBRID.md#full-link-and-first-boot).
 2. Write both message tables below `build`: run the server once with `D3_WRITE_MESSAGES`, and run `tools/pc_messages.py`.
 3. Start the server with `D3_SERVE_PORT=6666` and `D3_DATA_DIR` set to the same absolute folder as the login server's `D3_DATA_DIR`. The saves are kept there ([databases](DATABASES.md)).
-4. Run `python tools/pc_gateway.py build/console-messages.tsv build/messages.tsv <Decomp>/src/X/Common/Attributes/FastAttributeDefs.inc --install "$D3_INSTALL"`.
+4. Write the actor list with `python tools/pc_actors.py "$D3_INSTALL" build/pc-actors.txt`, then run `d3sanctuary gateway --console build/console-messages.tsv --pc build/messages.tsv --attributes <Decomp>/src/X/Common/Attributes/FastAttributeDefs.inc --actors build/pc-actors.txt`.
 5. Start the [login services](../bgs/README.md) and the guarded client, pick the hero and press Start Game.
 
 Facts that the run confirmed:

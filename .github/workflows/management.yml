@@ -16,3 +16,6 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
+      - run: cmake -S bgs -B build-bgs -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-bgs --config Release
+      - run: ctest --test-dir build-bgs -C Release --output-on-failure

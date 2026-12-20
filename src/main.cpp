@@ -1,5 +1,7 @@
 #include "lock.hpp"
 #include "play/bugreport.hpp"
+#include "gateway/serve.hpp"
+#include "tls/schannel.hpp"
 #include "storage/storage.hpp"
 #include "definitions/registry.hpp"
 #include "world.hpp"
@@ -441,10 +443,84 @@ int manage(Output& out, const fs::path& root, bool synthetic, const std::string&
 }
 } // namespace
 
+template <typename Char>
+int gateway_main(int argc, Char** argv) {
+    sanctuary::gateway::Options options;
+    auto port = [](const fs::path& value, uint16_t& target) {
+        const auto text = value.u8string();
+        const std::string digits(text.begin(), text.end());
+        if (digits.empty() || digits.size() > 5 || digits.find_first_not_of("0123456789") != std::string::npos)
+            return false;
+        const int number = std::stoi(digits);
+        if (number < 1 || number > 65535) return false;
+        target = static_cast<uint16_t>(number);
+        return true;
+    };
+    bool valid = true;
+    for (int i = 2; i < argc; ++i) {
+        const fs::path arg(argv[i]);
+        if (i + 1 >= argc) { valid = false; break; }
+        const fs::path value(argv[++i]);
+        if (arg == "--console") options.console = value;
+        else if (arg == "--pc") options.pc = value;
+        else if (arg == "--attributes") options.attributes = value;
+        else if (arg == "--actors") options.actors = value;
+        else if (arg == "--port") valid = valid && port(value, options.port);
+        else if (arg == "--server") valid = valid && port(value, options.server);
+        else valid = false;
+    }
+    if (!valid || options.console.empty() || options.pc.empty() || options.attributes.empty()) {
+        std::cout << "Usage: d3sanctuary gateway --console TABLE --pc TABLE --attributes FastAttributeDefs.inc "
+                     "[--actors FILE] [--port 6665] [--server 6666]" << std::endl;
+        return 2;
+    }
+    try {
+        return sanctuary::gateway::run(options);
+    } catch (const std::exception& error) {
+        std::cout << "gateway: " << error.what() << std::endl;
+        return 6;
+    }
+}
+
 #ifdef _WIN32
+int tls_main(int argc, wchar_t** argv) {
+    sanctuary::tls::Options options;
+    bool valid = true;
+    for (int i = 2; i < argc; ++i) {
+        const fs::path arg(argv[i]);
+        if (i + 1 >= argc) { valid = false; break; }
+        const fs::path value(argv[++i]);
+        const auto text = value.u8string();
+        const std::string digits(text.begin(), text.end());
+        const bool number = !digits.empty() && digits.size() <= 5 &&
+                            digits.find_first_not_of("0123456789") == std::string::npos &&
+                            std::stoi(digits) >= 1 && std::stoi(digits) <= 65535;
+        if (arg == "--listen" && number) options.listen = static_cast<uint16_t>(std::stoi(digits));
+        else if (arg == "--forward" && number) options.forward = static_cast<uint16_t>(std::stoi(digits));
+        else if (arg == "--certdir" && value.is_absolute()) options.certdir = value;
+        else valid = false;
+    }
+    if (!valid || options.certdir.empty()) {
+        std::cout << "Usage: d3sanctuary tls --certdir ABSOLUTE_DIR [--listen 1119] [--forward 11190]" << std::endl;
+        return 2;
+    }
+    try {
+        return sanctuary::tls::run(options);
+    } catch (const std::exception& error) {
+        std::cout << "tls_front: " << error.what() << std::endl;
+        return 6;
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
 #else
 int main(int argc, char** argv) {
+#endif
+    // Internal: play starts this program again as the PC gateway.
+    if (argc > 1 && fs::path(argv[1]) == "gateway") return gateway_main(argc, argv);
+#ifdef _WIN32
+    // Internal: play starts this program again as the TLS front.
+    if (argc > 1 && fs::path(argv[1]) == "tls") return tls_main(argc, argv);
 #endif
     Output out;
     try {

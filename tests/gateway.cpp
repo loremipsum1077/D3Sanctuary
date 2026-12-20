@@ -1,0 +1,182 @@
+// The gateway with made-up tables, the same checks as tools/test_pc_gateway.py.
+#include "gateway/gateway.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+
+using namespace sanctuary::gateway;
+
+namespace {
+int failures = 0;
+
+#define CHECK(condition)                                                              \
+    do {                                                                              \
+        if (!(condition)) {                                                           \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": failed: " #condition "\n"; \
+            ++failures;                                                               \
+        }                                                                             \
+    } while (0)
+
+const char* kAttributes =
+    "    { 1, FastAttribValue(0), -1, 1, 1, \"\", \"\", \"Pet_Owner\", AttributeCompressorBoundedInt::Register(-1, 4), 0 },\n"
+    "    { 2, FastAttribValue(0), -1, 1, 1, \"\", \"\", \"With Space\", AttributeCompressorFloatVariable::Register(), 0 },\n";
+
+std::string number_field(int low = 0, int high = 0, int flags = 1) {
+    return "field\t0\t1\t0\t" + std::to_string(low) + "\t" + std::to_string(high) + "\t" + std::to_string(flags) +
+           "\t-1\t0\t0";
+}
+
+// A join, a version, a text message, an attribute, a new player and actors.
+std::string table_text(int limit, int players, const std::vector<std::string>& second) {
+    const std::string end = "field\t1\t1\t0\t0\t0\t0\t-1\t0\t0", header = "field\t3\t1\t0\t0\t0\t1\t-1\t0\t0";
+    std::vector<std::string> parts = {"hash\t7", "type\t0\tDT_INT\t0", "type\t1\tDT_NULL\t0", "type\t2\tDT_CHARARRAY\t0",
+                                      "type\t3\tRequiredMessageHeader\t1", number_field(0, limit, 17)};
+    parts.insert(parts.end(), second.begin(), second.end());
+    const std::vector<std::string> rest = {
+        end, "type\t4\tJoin\t1", header, number_field(), number_field(), number_field(), number_field(), number_field(),
+        number_field(), end, "type\t5\tVersionsMessage\t1", header, number_field(), number_field(),
+        "field\t2\t1\t0\t0\t0\t1\t32\t0\t0", end, "type\t6\tPlayerText\t1", header, number_field(0, players, 17),
+        "field\t2\t1\t0\t0\t0\t1\t16\t0\t0", end, "type\t7\tNetAttributeKeyValue\t1",
+        "field\t8\t0\t0\t0\t1048575\t17\t-1\t0\t0", number_field(0, 1485, 17), end, "type\t8\tDT_OPTIONAL\t0",
+        "type\t9\tAttributeSetValueMessage\t1", header, number_field(), "field\t7\t1\t0\t0\t0\t1\t-1\t0\t0", end,
+        "type\t10\tGameAccountHandle\t1", number_field(), number_field(), end, "type\t11\tNewPlayerMessage\t1", header,
+        number_field(), number_field(), "field\t10\t1\t0\t0\t0\t1\t-1\t0\t0", end, "type\t12\tActorMessage\t1", header,
+        number_field(), number_field(), end};
+    parts.insert(parts.end(), rest.begin(), rest.end());
+    for (const auto& [n, t] : std::vector<std::pair<int, int>>{{16, 4}, {18, 4}, {20, 5}, {30, 6}, {46, 11}, {63, 12},
+                                                               {64, 12}, {80, 9}, {436, 6}})
+        parts.push_back("message\t" + std::to_string(n) + "\t" + std::to_string(t));
+    std::string text;
+    for (const auto& part : parts) text += part + "\n";
+    return text;
+}
+
+Value list(std::vector<Value> items) { return Value::items(std::move(items)); }
+Value n(int64_t value) { return Value::of(value); }
+Value header(int number, bool console) { return console ? list({n(number), n(0)}) : list({n(number)}); }
+
+Table::Message decode(const Table& table, const std::string& framed) {
+    const auto packet = framed.substr(4);
+    Reader reader(packet);
+    auto found = table.decode(reader);
+    if (!found) throw FormatError("nothing decoded");
+    return *found;
+}
+}  // namespace
+
+int main() {
+    const Table console(table_text(595, 3, {"field\t0\t1\t0\t0\t255\t17\t-1\t0\t0"}), Attributes(kAttributes));
+    const Table pc(table_text(560, 7, {}), Attributes(kAttributes, {{"Pet_Owner", {-1, 8}}}));
+    auto quiet = [](const std::string&) {};
+
+    {  // Bits fill from the low end.
+        Writer writer;
+        writer.put(16, 10);
+        writer.put(1, 3);
+        CHECK(writer.data == std::string("\x04\x04", 2));
+        Reader reader(writer.data);
+        CHECK(reader.get(10) == 16);
+        CHECK(reader.get(3) == 1);
+    }
+    {  // Message numbers.
+        const int numbers[] = {434, 435, 436, 505, 534, 582, 589, 595}, expected[] = {434, 0, 435, 504, 505, 553, 554, 560};
+        for (int i = 0; i < 8; ++i) CHECK(to_pc(numbers[i]) == expected[i]);
+        CHECK(to_pc(249) == 0);
+        CHECK(from_pc(504) == 505);
+    }
+    {  // Text and header are translated.
+        Session session(console, pc, quiet);
+        const auto sent = session.from_server(frame(console, 30, list({header(30, true), n(3), Value::text("Hello")})).substr(4));
+        CHECK(sent.size() == 1);
+        const auto message = decode(pc, sent.at(0));
+        CHECK(message.number == 30);
+        CHECK(message.value == list({list({n(30)}), n(3), Value::text("Hello")}));
+    }
+    {  // Attribute values are repacked.
+        Session session(console, pc, quiet);
+        const std::pair<int, Packed> cases[] = {{1, {-1, 4}}, {2, {1, 0x3C00}}, {2, {0, 0x3F800000}}};
+        for (const auto& [key, packed] : cases) {
+            Extra extra;
+            extra.values = {packed};
+            const auto sent = session.from_server(
+                frame(console, 80, list({header(80, true), n(9), list({Value{}, n(key)})}), extra).substr(4));
+            CHECK(sent.size() == 1);
+            const auto message = decode(pc, sent.at(0));
+            CHECK(message.extra.values.size() == 1 && message.extra.values[0] == packed);
+        }
+    }
+    {  // A console-only message is dropped.
+        Session session(console, pc, quiet);
+        CHECK(session.from_server(frame(console, 436, list({header(436, true), n(0), Value::text("")})).substr(4)).empty());
+    }
+    {  // The join answers both sides.
+        Session session(console, pc, quiet);
+        const auto packets =
+            session.from_client(frame(pc, 16, list({header(16, false), n(1), n(1), n(0), n(2), n(7), n(99)})).substr(4));
+        const auto back = decode(pc, packets.back.at(0));
+        CHECK(back.value[1] == n(99) && back.value[2] == n(7));
+        CHECK(decode(console, packets.out.at(1)).number == 18);
+        CHECK(packets.out.at(0) == std::string(7, '\0') + "\x01");
+    }
+    {  // The player's own hero gets the login account.
+        Session session(console, pc, quiet);
+        session.from_client(frame(pc, 16, list({header(16, false), n(5), n(1), n(0), n(2), n(7), n(99)})).substr(4));
+        const int64_t cases[][3] = {{6, 800, 800}, {5, 900, 1}, {5, 900, 1}};
+        for (const auto& c : cases) {
+            const auto sent = session.from_server(
+                frame(console, 46, list({header(46, true), n(0), n(c[0]), list({n(c[1]), n(17459)})})).substr(4));
+            CHECK(decode(pc, sent.at(0)).value == list({list({n(46)}), n(0), n(c[0]), list({n(c[2]), n(17459)})}));
+        }
+        const auto packets =
+            session.from_client(frame(pc, 46, list({header(46, false), n(0), n(5), list({n(1), n(17459)})})).substr(4));
+        CHECK(decode(console, packets.out.at(0)).value[3] == list({n(900), n(17459)}));
+    }
+    {  // Actors that the PC lacks are hidden.
+        Session session(console, pc, quiet, std::set<int64_t>{100});
+        auto sent = [&](int number, std::vector<Value> rest, Extra extra = {}) {
+            rest.insert(rest.begin(), header(number, true));
+            return session.from_server(frame(console, number, list(rest), extra).substr(4)).size();
+        };
+        Extra four;
+        four.values = {{-1, 4}};
+        const auto attribute = list({Value{}, n(1)});
+        CHECK(sent(63, {n(7), n(100)}) == 1);
+        CHECK(sent(63, {n(8), n(200)}) == 0);
+        CHECK(sent(80, {n(7), attribute}, four) == 1);
+        CHECK(sent(80, {n(8), attribute}, four) == 0);
+        CHECK(sent(64, {n(8), n(0)}) == 0);
+        CHECK(sent(63, {n(8), n(100)}) == 1);
+    }
+    {  // Damaged input.
+        bool thrown = false;
+        try {
+            Frames().feed(std::string("\xff\xff\xff\xff", 4));
+        } catch (const FormatError&) {
+            thrown = true;
+        }
+        CHECK(thrown);
+        thrown = false;
+        try {
+            const auto framed = frame(pc, 30, list({header(30, false), n(3), Value::text("Hello")}));
+            const auto cut = framed.substr(4, 3);
+            Reader reader(cut);
+            pc.decode(reader);
+        } catch (const FormatError&) {
+            thrown = true;
+        }
+        CHECK(thrown);
+        Frames frames;
+        CHECK(frames.feed(std::string("\0\0\0", 3)).empty());
+        const auto packets = frames.feed(std::string("\x05" "A", 2));
+        CHECK(packets.size() == 1 && packets[0] == "A");
+    }
+    {  // Field pairing follows difflib: an inserted field keeps the others paired.
+        const auto ops = opcodes({1, 2, 3}, {1, 9, 2, 3});
+        CHECK(ops.size() == 3 && ops[0].tag == 'e' && ops[1].tag == 'i' && ops[2].tag == 'e');
+        const auto replaced = opcodes({1, 2, 3}, {1, 4, 3});
+        CHECK(replaced.size() == 3 && replaced[1].tag == 'r');
+    }
+    if (failures) std::cerr << failures << " checks failed\n";
+    else std::cout << "gateway: all checks passed\n";
+    return failures ? 1 : 0;
+}

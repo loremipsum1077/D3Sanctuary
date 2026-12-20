@@ -11,8 +11,8 @@
 
 ## Partly working
 
-- `d3sanctuary play` starts the web login, login server, TLS front, game server, gateway and client, with logs and a redacted bug report ([PLAY](../PLAY.md)). It still runs three Python tools and the game server from `experiments/`.
-- The playable server still lives under `experiments/headless`, and 253 generated stubs stop the server when reached.
+- `d3sanctuary play` starts the login server, TLS front, game server, gateway and client, with logs and a redacted bug report ([PLAY](../PLAY.md)). The gateway is native. The web login page is part of the login server. The TLS front is native on Windows. Python still makes the tables on the first run.
+- The playable server still lives under `game`, and 253 generated stubs stop the server when reached.
 - TownPortal installs and configures the CLI but has no Play button yet.
 
 ## Not working yet
