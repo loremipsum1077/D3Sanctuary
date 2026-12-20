@@ -19,27 +19,34 @@ import os
 import socket
 import ssl
 import subprocess
+import time
 import sys
 import threading
 
 
+CERT_DAYS = 30
+
+
 def ensure_cert(certdir):
-    """Generate a self-signed cert/key into certdir if absent. Returns (cert, key)."""
+    """Generate a self-signed cert/key into certdir if absent or old. Returns (cert, key)."""
     os.makedirs(certdir, exist_ok=True)
     cert = os.path.join(certdir, "server.pem")
     key = os.path.join(certdir, "server.key")
-    if os.path.exists(cert) and os.path.exists(key):
+    fresh = time.time() - (CERT_DAYS - 5) * 86400
+    if os.path.exists(cert) and os.path.exists(key) and os.path.getmtime(cert) > fresh:
         return cert, key
     openssl = _find_openssl()
     if not openssl:
         sys.exit("tls_front: openssl not found; cannot generate a test certificate")
+    # Git's openssl opens files through the ANSI code page, so a non-ASCII
+    # folder name fails. Run it in the folder and pass plain file names.
     subprocess.run(
-        [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3",
+        [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(CERT_DAYS),
          "-subj", "/CN=local-test", "-addext",
          "subjectAltName=DNS:us.actual.battle.net,DNS:eu.actual.battle.net,"
          "DNS:kr.actual.battle.net,IP:127.0.0.1",
-         "-keyout", key, "-out", cert],
-        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+         "-keyout", "server.key", "-out", "server.pem"],
+        check=True, cwd=certdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     return cert, key
 
