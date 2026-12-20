@@ -51,7 +51,7 @@ inline std::string json_string(const std::string& text) {
 
 struct Config {
     fs::path checkout, client, game_data, decomp, python = "python";
-    fs::path login_server, game_server, launcher;
+    fs::path game_server, launcher;
 };
 
 class Failure : public std::runtime_error {
@@ -115,10 +115,6 @@ inline Config read_config(const fs::path& root) {
         return *candidates.begin();
     };
     const auto& c = config.checkout;
-    config.login_server = path("LoginServer", false);
-    if (config.login_server.empty())
-        config.login_server = first({exe(c / "bgs/build/Release/bgs_server"), exe(c / "bgs/build/bgs_server"),
-                                     exe(c / "build-bgs/Release/bgs_server"), exe(c / "build-bgs/bgs_server")});
     config.game_server = path("GameServer", false);
     if (config.game_server.empty()) config.game_server = exe(c / "build/desktop/full/d3_full_server");
     config.launcher = path("Launcher", false);
@@ -218,8 +214,9 @@ private:
 
         const auto scripts = config_.checkout;
         const auto data = options_.root;
-        start("login", {config_.login_server, number(ports_.login), "--web-port", number(ports_.web),
-                        "--game-port", number(ports_.gateway)},
+        // The login server is this program, started again in login mode.
+        start("login", {self_path(), "login", number(ports_.login), "--web-port", number(ports_.web), "--game-port",
+                        number(ports_.gateway)},
               {{"D3_DATA_DIR", utf8(data)}}, ports_.login, 30s);
         // The login server also serves the web page the client opens at logon.
         wait_for_port(ports_.web, 10s, "login");
@@ -300,7 +297,6 @@ private:
         auto need = [](const fs::path& path, const char* code, const char* service) {
             if (!fs::is_regular_file(path)) throw Failure(code, 3, service);
         };
-        need(config_.login_server, "program_missing", "login");
         need(config_.game_server, "program_missing", "game");
         for (const char* script : {"tools/pc_messages.py", "tools/pc_actors.py"})
             need(config_.checkout / script, "program_missing", "scripts");

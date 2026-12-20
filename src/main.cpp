@@ -2,6 +2,7 @@
 #include "play/bugreport.hpp"
 #include "gateway/serve.hpp"
 #include "tls/schannel.hpp"
+#include "../bgs/server.hpp"
 #include "storage/storage.hpp"
 #include "definitions/registry.hpp"
 #include "world.hpp"
@@ -68,6 +69,7 @@ struct Output {
     std::string backup;  // The backup that backup made or restore used.
     std::string service; // The program a play failure belongs to.
     std::string bug_report; // The file name that bugreport wrote.
+    std::string heroes;     // The accounts array that heroes lists, already JSON.
 
     int report(const char* code, int result, const char* state = "unknown",
                const SimulationResult* run = nullptr) const {
@@ -95,6 +97,7 @@ struct Output {
             if (!backup.empty()) std::cout << R"(,"backup":")" << backup << '"';
             if (!service.empty()) std::cout << R"(,"service":")" << service << '"';
             if (!bug_report.empty()) std::cout << R"(,"report":")" << bug_report << '"';
+            if (command == "heroes" && result == 0) std::cout << R"(,"accounts":)" << heroes;
             if (run)
                 std::cout << ",\"ticks\":" << run->ticks << ",\"players\":" << run->players
                           << ",\"moves\":" << run->moves << ",\"rejected\":" << run->rejected
@@ -361,6 +364,75 @@ int bug_report(Output& out, const fs::path& root) {
     return out.report("report_written", 0);
 }
 
+// The game's class GBID is the lower-case class name hashed this way.
+uint32_t class_hash(const char* name) {
+    uint32_t hash = 0;
+    for (; *name; ++name)
+        hash = hash * 33 + static_cast<unsigned char>(*name >= 'A' && *name <= 'Z' ? *name - 'A' + 'a' : *name);
+    return hash;
+}
+
+const char* class_name(uint32_t gbid) {
+    for (const char* name : {"Barbarian", "Crusader", "DemonHunter", "Monk", "Necromancer", "WitchDoctor", "Wizard"})
+        if (class_hash(name) == gbid) return name;
+    return "Unknown";
+}
+
+// Lists the accounts and their heroes, read only, so it is safe while the
+// servers run. Never creates the databases.
+int list_heroes(Output& out, const fs::path& root) {
+    namespace storage = sanctuary::storage;
+    struct Account {
+        int64_t id;
+        std::string name;
+        std::string heroes;
+    };
+    std::vector<Account> accounts;
+    auto find = [&](int64_t id) -> Account& {
+        for (auto& account : accounts)
+            if (account.id == id) return account;
+        accounts.push_back({id, "Local", {}});
+        return accounts.back();
+    };
+    const auto auth = storage::database_path(root, "auth");
+    if (fs::is_regular_file(auth)) {
+        storage::Database db(auth, true);
+        storage::Statement query(db.get(), "SELECT id, name FROM accounts ORDER BY id");
+        while (query.step()) find(query.integer(0)).name = query.text(1);
+    }
+    const auto characters = storage::database_path(root, "characters");
+    if (fs::is_regular_file(characters)) {
+        storage::Database db(characters, true);
+        storage::Statement query(db.get(),
+            "SELECT account_id, id, name, class_gbid, level, hardcore, seasonal, female, created, last_played "
+            "FROM heroes ORDER BY account_id, id");
+        while (query.step()) {
+            auto& account = find(query.integer(0));
+            if (!account.heroes.empty()) account.heroes += ',';
+            auto flag = [&](int column) { return query.integer(column) ? "true" : "false"; };
+            account.heroes += "{\"id\":" + std::to_string(query.integer(1)) + ",\"name\":\"" +
+                Output::escape(query.text(2)) + "\",\"class\":\"" +
+                class_name(static_cast<uint32_t>(query.integer(3))) + "\",\"level\":" +
+                std::to_string(query.integer(4)) + ",\"hardcore\":" + flag(5) + ",\"seasonal\":" + flag(6) +
+                ",\"female\":" + flag(7) + ",\"created\":" + std::to_string(query.integer(8)) +
+                ",\"lastPlayed\":" + (query.null(9) ? std::string("null") : std::to_string(query.integer(9))) + "}";
+        }
+    }
+    out.heroes = "[";
+    for (size_t i = 0; i < accounts.size(); ++i) {
+        if (i) out.heroes += ',';
+        out.heroes += "{\"id\":" + std::to_string(accounts[i].id) + ",\"name\":\"" +
+                      Output::escape(accounts[i].name) + "\",\"heroes\":[" + accounts[i].heroes + "]}";
+    }
+    out.heroes += "]";
+    if (!out.json) {
+        out.report("heroes_listed", 0);
+        std::cout << out.heroes << std::endl;
+        return 0;
+    }
+    return out.report("heroes_listed", 0);
+}
+
 int manage(Output& out, const fs::path& root, bool synthetic, const std::string& backup,
            const sanctuary::play::Options& options) {
     const auto& command = out.command;
@@ -379,6 +451,8 @@ int manage(Output& out, const fs::path& root, bool synthetic, const std::string&
         return saves(out, root, backup);
     if (command == "bugreport")
         return bug_report(out, root);
+    if (command == "heroes")
+        return list_heroes(out, root);
     if (command == "start" && !synthetic)
         return out.report("runtime_unavailable", 3);
 
@@ -518,6 +592,18 @@ int main(int argc, char** argv) {
 #endif
     // Internal: play starts this program again as the PC gateway.
     if (argc > 1 && fs::path(argv[1]) == "gateway") return gateway_main(argc, argv);
+    // Internal: play starts this program again as the login server.
+    if (argc > 1 && fs::path(argv[1]) == "login") {
+        std::vector<std::string> args{"d3sanctuary login"};
+        for (int i = 2; i < argc; ++i) {
+            const auto text = fs::path(argv[i]).u8string();
+            args.emplace_back(text.begin(), text.end());
+        }
+        std::vector<char*> pointers;
+        for (auto& arg : args) pointers.push_back(arg.data());
+        pointers.push_back(nullptr);
+        return bgs::server::main_entry(static_cast<int>(args.size()), pointers.data());
+    }
 #ifdef _WIN32
     // Internal: play starts this program again as the TLS front.
     if (argc > 1 && fs::path(argv[1]) == "tls") return tls_main(argc, argv);
@@ -567,7 +653,8 @@ int main(int argc, char** argv) {
                 root = argv[++i];
             else if (out.command == "unknown" &&
                      (arg == "data" || arg == "simulate" || arg == "doctor" || arg == "setup" || arg == "start" ||
-                      arg == "status" || arg == "stop" || arg == "backup" || arg == "restore" || arg == "play" || arg == "bugreport"))
+                      arg == "status" || arg == "stop" || arg == "backup" || arg == "restore" || arg == "play" || arg == "bugreport" ||
+                      arg == "heroes"))
                 out.command = arg.string();
             else invalid = true;
         }
@@ -589,7 +676,7 @@ int main(int argc, char** argv) {
                              "       d3sanctuary restore --data-dir DIR --backup NAME [--json]\n"
                              "       d3sanctuary play --data-dir DIR [--json] [--no-client [--port-base N]] "
                              "[--any-client]\n"
-                             "       d3sanctuary bugreport --data-dir DIR [--json]\n";
+                             "       d3sanctuary bugreport|heroes --data-dir DIR [--json]\n";
             return out.report("invalid_arguments", 2);
         }
         if (out.command == "data") return inspect_data(out, root, key);

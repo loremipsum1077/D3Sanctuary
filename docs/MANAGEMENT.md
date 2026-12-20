@@ -105,6 +105,7 @@ Pass arguments individually. Read newline-delimited JSON continuously. Each shor
 | start --synthetic | Runs one foreground heartbeat loop per directory. No child processes or network traffic. |
 | play | Starts every program and the client, writes events while it works and ends with `stopped` when the client closes or `stop` is asked ([play](PLAY.md)). Options: `--no-client`, `--port-base N` (needs `--no-client`), `--any-client`. |
 | bugreport | Writes `bugreports/<UTC time>.zip` with the newest logs, paths and names taken out. Returns its name in `report`. |
+| heroes | Lists the local accounts and their heroes in `accounts`, read only, so it works while the servers run: `[{"id":1,"name":"Local","heroes":[{"id":1,"name":"...","class":"Barbarian","level":12,"hardcore":false,"seasonal":false,"female":false,"created":0,"lastPlayed":null}]}]`. Times are Unix seconds. Code `heroes_listed`. |
 | status | Reports `stopped` when the OS lock is free. Otherwise checks for a heartbeat within three seconds. |
 | stop | Requests shutdown through a local file and waits up to about 2.5 seconds for lock release, or 60 seconds for `play`. Succeeds if already stopped. |
 | backup | Copies `auth.db` and `characters.db` into `backups/<UTC time>/` with SQLite's online backup, safe while the servers run. Returns `backed_up` and the folder name in `backup`. |

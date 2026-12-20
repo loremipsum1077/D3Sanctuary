@@ -427,6 +427,31 @@ class Management(unittest.TestCase):
         finally:
             db.close()
 
+    def test_heroes(self):
+        import sqlite3
+        self.call("setup", "configured")
+        self.call("heroes", "heroes_listed")
+        self.assertEqual(self.event["accounts"], [])
+        self.assertFalse((self.root / "characters.db").exists())
+        auth = sqlite3.connect(self.root / "auth.db")
+        auth.execute("CREATE TABLE accounts (id INTEGER PRIMARY KEY, name TEXT, created INTEGER)")
+        auth.execute("INSERT INTO accounts VALUES (1, 'Local', 0)")
+        auth.commit()
+        auth.close()
+        characters = sqlite3.connect(self.root / "characters.db")
+        characters.execute("CREATE TABLE heroes (id INTEGER PRIMARY KEY, account_id INTEGER, name TEXT, "
+                           "class_gbid INTEGER, hardcore INTEGER, female INTEGER, seasonal INTEGER, solo INTEGER, "
+                           "level INTEGER, created INTEGER, last_played INTEGER, progress BLOB)")
+        characters.executemany("INSERT INTO heroes VALUES (?, 1, ?, ?, ?, 0, 0, 0, ?, 5, ?, NULL)", [
+            (1, 'Aldric "the Bold"', 0x4FB91EE2, 0, 12, 9), (2, "Bryn", 0x1D4681B1, 1, 1, None)])
+        characters.commit()
+        characters.close()
+        self.call("heroes", "heroes_listed")
+        account, = self.event["accounts"]
+        self.assertEqual(account["name"], "Local")
+        self.assertEqual([(h["name"], h["class"], h["level"], h["hardcore"], h["lastPlayed"]) for h in account["heroes"]],
+                         [('Aldric "the Bold"', "Barbarian", 12, False, 9), ("Bryn", "Wizard", 1, True, None)])
+
     def test_backup_and_restore(self):
         self.call("setup", "configured")
         self.saves(["Aldric"])
@@ -523,7 +548,7 @@ class Management(unittest.TestCase):
         client.write_bytes(b"not the game")
         config = {"Schema": 1, "Checkout": str(checkout), "Client": str(client),
                   "GameData": str(self.root / "switch"), "Decomp": str(decomp), "Python": sys.executable,
-                  "LoginServer": FAKE, "GameServer": FAKE, "Launcher": FAKE}
+                  "GameServer": FAKE, "Launcher": FAKE}
         config.update(overrides)
         (self.root / "play.json").write_text(json.dumps(config), encoding="utf-8")
 
