@@ -5,8 +5,11 @@
 #include "connection.hpp"
 #include "proto.hpp"
 #include "websocket.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <cstdint>
+#include <filesystem>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -576,6 +579,201 @@ int main() {
         auto reply = s.feed(frame.data(), frame.size());
         CHECK(!reply.empty());
         CHECK(note.find("0xDEADBEEF") != std::string::npos);
+    }
+
+    // --- a created hero survives reopening the private store and has a digest ---
+    {
+        auto root = std::filesystem::temp_directory_path() /
+            ("d3-hero-test-" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directory(root);
+        auto path = root / "heroes.d3h";
+        ProtoWriter request;
+        request.string_field(1, "Aldric");
+        request.fixed32_field(2, 0x4fb91ee2);
+        request.varint_field(3, 0);
+        request.varint_field(4, 1);
+        request.varint_field(5, 0);
+        {
+            HeroStore store(path);
+            CHECK(store.create(request.data()) == 1);
+            CHECK(store.list().size() == 1);
+            CHECK(!store.digest_list().empty());
+        }
+        {
+            HeroStore store(path);
+            CHECK(store.list().size() == 1);
+            CHECK(store.list()[0].name == "Aldric");
+            CHECK(store.list()[0].gbid_class == 0x4fb91ee2);
+            CHECK(store.list()[0].female);
+            CHECK(!store.digest_list().empty());
+            bool rejected = false;
+            try { store.create(request.data()); }
+            catch (const std::runtime_error&) { rejected = true; }
+            CHECK(rejected);
+            ProtoWriter second;
+            second.string_field(1, "Bryn");
+            second.fixed32_field(2, 0x4fb91ee2);
+            second.varint_field(3, 0);
+            second.varint_field(4, 0);
+            second.varint_field(5, 0);
+            CHECK(store.create(second.data()) == 2);
+        }
+        CHECK(HeroStore(path).list().size() == 2);
+
+        // The list shows the digest of a saved hero, and survives a damaged save.
+        auto text = [&] {
+            const auto data = HeroStore(path).digest_list();
+            return std::string(data.begin(), data.end());
+        };
+        CHECK(read_save(hero_save_path(path, 1)).empty());
+        ProtoWriter progress;
+        progress.varint_field(1, 905);
+        progress.string_field(2, "SAVED-DIGEST");
+        const auto& saved = progress.data();
+        write_save(hero_save_path(path, 1), std::string(saved.begin(), saved.end()));
+        CHECK(text().find("SAVED-DIGEST") != std::string::npos);
+        CHECK(text().find("Bryn") != std::string::npos);
+        CHECK(text().find("Aldric") == std::string::npos);
+        write_save(hero_save_path(path, 1), "\x12\x7f");
+        CHECK(text().find("Aldric") != std::string::npos);
+        CHECK(read_save(hero_save_path(path, 1).string() + ".old").size() == saved.size());
+        CHECK(account_save_path(path, true) != account_save_path(path, false));
+        std::filesystem::remove_all(root);
+    }
+
+    // --- the BGS custom-message path returns a new id, then its hero digest ---
+    {
+        HeroStore heroes;
+        Session session(&heroes);
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        session.feed(reinterpret_cast<const uint8_t*>(upgrade.data()), upgrade.size());
+        auto send_d3 = [&](int id, const std::vector<uint8_t>& payload) {
+            ProtoWriter body;
+            { ProtoWriter a; a.string_field(1, "Version"); body.message_field(1, a.take()); }
+            { ProtoWriter v; v.varint_field(2, id);
+              ProtoWriter a; a.string_field(1, "CustomMessageId"); a.message_field(2, v.take());
+              body.message_field(1, a.take()); }
+            { ProtoWriter v; v.bytes_field(5, payload);
+              ProtoWriter a; a.string_field(1, "CustomMessage"); a.message_field(2, v.take());
+              body.message_field(1, a.take()); }
+            Header header;
+            header.service_hash = service_hash::kGameUtilities;
+            header.method_id = 1; header.token = static_cast<uint32_t>(100 + id);
+            auto frame = client_frame(ws::Binary, build_message(header, body.take()));
+            auto reply = session.feed(frame.data(), frame.size());
+            ws::Frame result; size_t used = 0;
+            CHECK(ws::decode(reply, result, used));
+            auto message = parse_message(result.payload);
+            CHECK(message.header.token == header.token);
+            ProtoReader response(message.body);
+            while (!response.done()) {
+                WireType type; auto field = response.tag(type);
+                if (field != 1 || type != WireType::Bytes) { response.skip(type); continue; }
+                auto attribute_bytes = response.bytes();
+                ProtoReader attr(attribute_bytes);
+                while (!attr.done()) {
+                    WireType at; auto af = attr.tag(at);
+                    if (af != 2 || at != WireType::Bytes) { attr.skip(at); continue; }
+                    auto variant_bytes = attr.bytes();
+                    ProtoReader variant(variant_bytes);
+                    while (!variant.done()) {
+                        WireType vt; auto vf = variant.tag(vt);
+                        if (vf == 5 && vt == WireType::Bytes) return variant.bytes();
+                        variant.skip(vt);
+                    }
+                }
+            }
+            return std::vector<uint8_t>{};
+        };
+        ProtoWriter create;
+        create.string_field(1, "Aldric");
+        create.fixed32_field(2, 0x4fb91ee2);
+        create.varint_field(3, 0); create.varint_field(4, 1); create.varint_field(5, 0);
+        auto answer = send_d3(1, create.take());
+        ProtoReader created(answer);
+        WireType type;
+        CHECK(created.tag(type) == 1 && type == WireType::Varint);
+        CHECK(created.varint() == 1);
+        auto list = send_d3(0, {});
+        ProtoReader digests(list);
+        CHECK(digests.tag(type) == 1 && type == WireType::Bytes);
+        auto digest = digests.bytes();
+        CHECK(!digest.empty());
+        ProtoReader fields(digest);
+        bool saw_female = false;
+        while (!fields.done()) {
+            WireType ft; auto field = fields.tag(ft);
+            if (field == 6 && ft == WireType::Varint) {
+                saw_female = (fields.varint() & 2u) != 0;
+            } else fields.skip(ft);
+        }
+        CHECK(saw_female);
+        CHECK(digests.done());
+    }
+
+    // --- party, presence and matchmaking: each reply is followed by its push ---
+    {
+        Session session;
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        session.feed(reinterpret_cast<const uint8_t*>(upgrade.data()), upgrade.size());
+        auto call = [&](uint32_t service, uint32_t method, const std::vector<uint8_t>& body) {
+            Header header;
+            header.service_hash = service; header.method_id = method; header.token = 50;
+            auto frame = client_frame(ws::Binary, build_message(header, body));
+            auto reply = session.feed(frame.data(), frame.size());
+            std::vector<Message> messages;
+            ws::Frame result; size_t used = 0;
+            while (!reply.empty() && ws::decode(reply, result, used)) {
+                messages.push_back(parse_message(result.payload));
+                reply.erase(reply.begin(), reply.begin() + used);
+            }
+            return messages;
+        };
+        auto contains = [](const std::vector<uint8_t>& bytes, const std::string& text) {
+            return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
+        };
+        // The client's own request: private channel, listener object 4.
+        auto created = call(service_hash::kChannelOwner, 2, {0x1a, 0x02, 0x38, 0x03, 0x28, 0x04});
+        CHECK(created.size() == 2);
+        if (created.size() == 2) {
+            ProtoReader reply(created[0].body);
+            WireType type;
+            CHECK(reply.tag(type) == 1 && type == WireType::Varint); // required object id
+            CHECK(created[1].header.service_hash == service_hash::kChannelSubscriber);
+            CHECK(created[1].header.method_id == 1);
+            CHECK(created[1].header.object_id && *created[1].header.object_id == 4);
+            CHECK(contains(created[1].body, "default"));
+        }
+        const auto entity = make_game_account_id(1).serialize();
+        ProtoWriter subscribe;
+        subscribe.message_field(2, entity); subscribe.varint_field(3, 3);
+        CHECK(call(service_hash::kPresence, 1, subscribe.take()).size() == 1); // nothing stored yet
+        ProtoWriter key; key.varint_field(1, 0x4433); key.varint_field(2, 2); key.varint_field(3, 3);
+        ProtoWriter value; value.varint_field(3, 1);
+        ProtoWriter field; field.message_field(1, key.take()); field.message_field(2, value.take());
+        ProtoWriter operation; operation.message_field(1, field.take());
+        ProtoWriter update; update.message_field(1, entity); update.message_field(2, operation.take());
+        auto echoed = call(service_hash::kPresence, 3, update.take());
+        CHECK(echoed.size() == 2);
+        if (echoed.size() == 2) CHECK(echoed[1].header.object_id && *echoed[1].header.object_id == 3);
+
+        ProtoWriter blob; blob.bytes_field(5, std::vector<uint8_t>{'P', 'A', 'R', 'M'});
+        ProtoWriter attr; attr.string_field(1, "GameCreateParams"); attr.message_field(2, blob.take());
+        ProtoWriter creation; creation.message_field(1, attr.take());
+        ProtoWriter options; options.message_field(2, creation.take());
+        ProtoWriter queue; queue.message_field(1, options.take());
+        auto matched = call(service_hash::kGameRequest, 1, queue.take());
+        CHECK(matched.size() == 2);
+        if (matched.size() == 2) {
+            CHECK(matched[1].header.service_hash == service_hash::kGameRequestListener);
+            CHECK(matched[1].header.method_id == 5);
+            CHECK(contains(matched[1].body, "127.0.0.1") && contains(matched[1].body, "SGameId"));
+            CHECK(contains(matched[1].body, "PARM"));
+        }
     }
 
     if (failures == 0) std::printf("ALL BGS TRANSPORT TESTS PASSED\n");

@@ -18,12 +18,14 @@ This directory implements that transport with no external dependencies:
 - `websocket.hpp` — WebSocket accept-key (self-contained SHA-1 + Base64) and
   frame encode/decode.
 - `bgs.hpp` — the RPC header/framing and the connection message shapes.
-- `connection.hpp` — per-connection state machine (upgrade → RPC), answers
-  `ConnectionService.Connect` and logs every other call so the login sequence can
-  be mapped. Socket- and TLS-independent, so it is unit-tested with synthetic
-  bytes.
-- `bgs_server.cpp` — a loopback TCP listener that runs a `Session` per client.
-- `test_bgs.cpp` — unit tests, including the real captured Header bytes.
+- `connection.hpp` — per-connection state machine (upgrade → RPC), including
+  local authentication, initial login data, hero creation, and hero listing.
+  Socket- and TLS-independent, so it is unit-tested with synthetic bytes.
+- `heroes.hpp` — a small local hero store and the PC client's create/list
+  message encoding. Set `BGS_HERO_STORE` to an absolute scratch file path to
+  persist heroes across server restarts; without it heroes live in memory.
+- `bgs_server.cpp` — a loopback TCP listener with a session per connection.
+- `test_bgs.cpp` and `test_resources.py` — synthetic protocol and resource tests.
 
 ## Build and test
 
@@ -39,3 +41,13 @@ this listener. Generate any test certificate into ignored scratch storage and
 The message shapes follow the public Battle.net RPC design. This is our own
 implementation; do not copy GPL/AGPL server code into it, and keep any generated
 `.proto` bindings in ignored storage, not in the repo.
+
+## Current client result
+
+On the guarded Windows 2.8.0.99920 client, a fictional account can create a hero.
+The server saves the hero and returns it at fresh login. Selecting that hero opens
+the lobby as party leader. Start Game gets a local match, and the client shows the
+loading screen and connects to `127.0.0.1:6665`.
+
+The [gateway](../docs/PC-COMPATIBILITY.md#playing-with-the-pc-client) listens there
+and connects the client to the Switch-data server. The hero can enter the world.

@@ -169,7 +169,7 @@ The 37 reported Switch-only IDs comprise camera controls 249 and 250, camera def
 
 `python tools/pc_messages.py "<install>/x64/Diablo III64.exe" build/messages.tsv` reads the message numbers, types and fields from the program file. It never starts the program. `D3_WRITE_MESSAGES` makes the recovered server write its own types in the same form. Both outputs are generated. Keep them below `build`.
 
-A comparison of both outputs confirmed the ranges and the layout differences in this section. The protocol hash from the tool equals the result of the program's own hash code, interpreted from the file. Three attributes also use wider ranges on PC: `Pet_Owner`, `Pet_Creator` and `Heavens_Fury_Attacker`. The server does not send the PC format yet.
+A comparison of both outputs confirmed the ranges and the layout differences in this section. The protocol hash from the tool equals the result of the program's own hash code, interpreted from the file. Three attributes also use wider ranges on PC: `Pet_Owner`, `Pet_Creator` and `Heavens_Fury_Attacker`.
 
 ### Layout observations
 
@@ -186,7 +186,40 @@ The original comparison estimated that about 210 of 240 shared descriptor types 
 | TradeMessage | Five item slots versus four. |
 | UIElementMessage | Maximum value 17 versus 0. |
 
-The size of `RareItemNameMessage` and one colour field in `DebugDrawPrimMessage` were not compared. Switch `Common/Networking/Network.cpp` uses `CreateFieldHash` on message descriptors for a protocol fingerprint. Layout differences may affect compatibility. The Windows fingerprint and mismatch behavior remain unverified.
+The size of `RareItemNameMessage` and one colour field in `DebugDrawPrimMessage` were not compared. Switch `Common/Networking/Network.cpp` uses `CreateFieldHash` on message descriptors for a protocol fingerprint. Layout differences may affect compatibility. See [the client run](#playing-with-the-pc-client) for the confirmed Windows fingerprint.
+
+## Playing with the PC client
+
+On 2026-12-20 the guarded Windows 2.8.0.99920 client entered a game run by the Switch 2.7.7 server code and data. A level 1 hero loaded on the Act I road, walked to the New Tristram gate and gained experience while the guards fought there. Conversation lines played. The server stayed up after the client left.
+
+1. Build the [full server](HYBRID.md#full-link-and-first-boot).
+2. Write both message tables below `build`: run the server once with `D3_WRITE_MESSAGES`, and run `tools/pc_messages.py`.
+3. Start the server with `D3_SERVE_PORT=6666` and `D3_HERO_STORE` set to the file that the login server has in `BGS_HERO_STORE`.
+4. Run `python tools/pc_gateway.py build/console-messages.tsv build/messages.tsv <Decomp>/src/X/Common/Attributes/FastAttributeDefs.inc --install "$D3_INSTALL"`.
+5. Start the [login services](../bgs/README.md) and the guarded client, pick the hero and press Start Game.
+
+Facts that the run confirmed:
+
+- The game connection is plain TCP. Each packet is a four-byte length and the recovered bit packing.
+- The client sends its protocol hash when it joins. The table tool computes the same value now that it applies enum limits as the client does at startup.
+- The PC client ends the game with "The game assets between the client and the server don't match" for **any message it does not handle**. The text does not prove a data mismatch. The gateway drops the messages that only consoles use.
+- The Switch data places a few objects that the PC game does not have, for example outside the New Tristram gate. The client draws them as pink "BAD DATA" shapes. With `--install`, the gateway leaves them out.
+
+Progress is saved beside the hero store: `hero-<number>.bin` for each hero, `account.bin` for normal heroes and `account-hardcore.bin` for hardcore heroes. The server saves once a minute and when the client leaves. The previous save stays in a `.old` file. On the same day the hero finished the New Tristram gate fight with its own attacks and reached level 2. After all services and the client restarted, it resumed in town with its level, new skill and quest step.
+
+Checked on 2026-12-20 with the Switch data and the PC client:
+
+- The hero entered the Slaughtered Calf Inn, followed the first quest through Leah and Captain Rumford, and killed the first Wretched Mother.
+- A vendor sold back a weapon at the price it paid, and the healer restored health.
+- Gold and a magic item dropped on the Old Tristram Road. The hero picked both up and equipped the item. Both were still there after the game server, the login server and the client restarted.
+
+For a hidden test window, note that the client ignores targets unless the real mouse pointer is over the window. Posted clicks then only walk.
+
+Known gaps:
+
+- Crafting, the stash, areas past the Old Tristram Road and more than one player have not been tested.
+- The server sends the console tip about evading. The PC client shows it with an empty button name.
+- Embedded hero, quest and crafting data is passed on unchanged. Its fields have not been compared.
 
 ## Battle.net login and session handoff
 

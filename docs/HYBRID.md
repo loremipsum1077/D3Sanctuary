@@ -242,7 +242,7 @@ python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --full
 ./build/desktop/full/d3_full_server.exe <game data folder>
 ```
 
-The folder can also come from `D3_GAME_DATA`. It is the console 2.7.7 data layout with a `CPKs` folder, extracted from your own copy. It is opened read-only. Without it the program stops cleanly with exit code 4 when it needs the archives. No window opens and the host makes no socket calls. Keep the executable, the report and the logs in ignored build storage.
+The folder can also come from `D3_GAME_DATA`. It is the console 2.7.7 data layout with a `CPKs` folder, extracted from your own copy. It is opened read-only. Without it the program stops cleanly with exit code 4 when it needs the archives. No window opens. The host opens a socket only when `D3_SERVE_PORT` is set, and only on 127.0.0.1. Keep the executable, the report and the logs in ignored build storage.
 
 ### How missing symbols are handled
 
@@ -311,8 +311,8 @@ Scenes sleep until a player is near. The world holds no actors before the join a
 ### Next to implement
 
 1. **PC data.** This boot reads console 2.7.7 data, optionally with [PC 2.8.0 values on top](PC-COMPATIBILITY.md#console-data-with-pc-values). A PC installation alone lacks the server's part. Next compare actors, animations and collision meshes.
-2. **PC messages.** The guest speaks the console encoding. The PC client uses its own message definitions and expects a retail login first. Nothing here has been tested against a PC client.
-3. **A real transport.** Replace the in-memory link with loopback TCP behind the same connection interface.
+2. **PC messages.** The [gateway](PC-COMPATIBILITY.md#playing-with-the-pc-client) translates them, and the PC client enters the world. Most messages have been seen only in the first area.
+3. **More than one player.** The loopback server accepts one client at a time and starts a new game for each.
 4. **More than one player or game.** The party lookups describe one hero. `SGameManager::MAX_SGAMES` is 1 in this source, so plan for one process per game.
 
 ## Remaining dependencies

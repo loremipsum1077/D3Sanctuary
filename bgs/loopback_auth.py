@@ -6,19 +6,29 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-WORD_FILTERS = bytes.fromhex("0a0b0a03666f6f1204283f2129")
-RESOURCE = (
-    b"ZpmC"
-    + bytes(4)
-    + len(WORD_FILTERS).to_bytes(8, "little")
-    + zlib.compress(WORD_FILTERS)
+WORD_FILTERS = bytes.fromhex(
+    "0a0b0a036261641204283f2129"
+    "0a100a0872657365727665641204283f2129"
 )
+# Status text table ("rprs"). The client's XML reader never returns when it is
+# given anything else, so this request must not get the word filters.
+RICH_PRESENCE = b'<d><e id="0">Playing</e></d>'
+
+
+def envelope(data):
+    return b"ZpmC" + bytes(4) + len(data).to_bytes(8, "little") + zlib.compress(data)
+
+
+RESOURCE = envelope(WORD_FILTERS)
+RICH_RESOURCE = envelope(RICH_PRESENCE)
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/resource/empty-wordfilters":
             self.reply(RESOURCE, "application/octet-stream")
+        elif self.path == "/resource/rich-presence":
+            self.reply(RICH_RESOURCE, "application/octet-stream")
         elif self.path == "/battlenet/login":
             self.reply(
                 {

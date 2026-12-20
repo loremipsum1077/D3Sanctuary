@@ -8,6 +8,8 @@ project(bgs_transport LANGUAGES CXX)
 
 add_executable(bgs_server bgs_server.cpp)
 target_compile_features(bgs_server PUBLIC cxx_std_17)
+find_package(Threads REQUIRED)
+target_link_libraries(bgs_server PRIVATE Threads::Threads)
 if(WIN32)
   target_link_libraries(bgs_server PRIVATE ws2_32)
 endif()
@@ -22,6 +24,8 @@ if(BUILD_TESTING)
   # Skips itself if openssl is unavailable to make a test certificate.
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
+    add_test(NAME bgs_resources COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/test_resources.py")
     add_test(NAME bgs_tls COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/test_tls_front.py" $<TARGET_FILE:bgs_server>)
     set_tests_properties(bgs_tls PROPERTIES TIMEOUT 40)

@@ -38,7 +38,7 @@ LIBRARIES = {
 LIBRARY_FLAGS = {"pcre": ["/DHAVE_CONFIG_H"],
                  "protobuf": ["/DNDEBUG", "/clang:-funsigned-char"]}
 HOST = ("desktop_clock.cpp",)
-SYSTEM = ("kernel32.lib", "synchronization.lib")
+SYSTEM = ("kernel32.lib", "synchronization.lib", "ws2_32.lib")
 
 
 def sources(src):

@@ -108,6 +108,19 @@ class Messages:
                     raise ValueError(f"{self.name(descriptor)} has a field without a type")
                 self.add(part)
 
+    def limits(self, field):
+        """The flags and bounds after startup, which fills in those of an enum."""
+        low, high, flags = struct.unpack("<qqI", self.image.read(field + 0x20, 20))
+        entry = self.image.number(field + 0x58)
+        if entry and self.name(self.parts(field)[0]) == "DT_ENUM":
+            values = []
+            while self.image.number(entry + 8):
+                values.append(struct.unpack("<i", self.image.read(entry, 4))[0])
+                entry += 16
+            if values:
+                return min(values), max(values), flags | BOUNDED
+        return low, high, flags
+
     def hash(self):
         value = 0
         for number in sorted(self.messages):
@@ -121,9 +134,11 @@ class Messages:
         if name == "DT_FIXEDARRAY":
             value = zlib.crc32(f"{name}[{read(field + 0x44, 4)}]".encode(), value)
             return self.hash_type(read(field + 0x38), field, value)
-        if field and read(field + 0x30, 4) & BOUNDED:
-            low, high = struct.unpack("<i4xi", self.image.read(field + 0x20, 12))
-            name += f"({low},{high})"
+        if field:
+            low, high, flags = self.limits(field)
+            if flags & BOUNDED:
+                low, high = struct.unpack("<ii", struct.pack("<II", low & 0xFFFFFFFF, high & 0xFFFFFFFF))
+                name += f"({low},{high})"
         value = zlib.crc32(name.encode(), value)
         if name.startswith("DT_OPTIONAL"):
             return self.hash_type(read(field + 0x38), field, value)
@@ -139,7 +154,7 @@ class Messages:
                 kind, part = (self.types.index(p) for p in self.parts(field))
                 raw = self.image.read(field, 0x58)
                 offset, = struct.unpack_from("<i", raw, 0x10)
-                low, high, flags = struct.unpack_from("<qqI", raw, 0x20)
+                low, high, flags = self.limits(field)
                 count, used = struct.unpack_from("<ii", raw, 0x44)
                 filter_, = struct.unpack_from("<I", raw, 0x50)
                 print("field", kind, part, offset, low, high, flags, count, used, filter_, sep="\t", file=out)
