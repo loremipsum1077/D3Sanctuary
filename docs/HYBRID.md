@@ -2,6 +2,10 @@
 
 Tested on Windows x64 with MSVC 19.44, Debug and Release, and NSDiablo3Decomp dev at `ad7c54475e1869923cc2d5707ac18ed56da30315`. The default build uses no sibling source. This opt-in experiment compiles selected files from the sibling checkout into a separate local executable. It has no install rule, no NSD3Recomp dependency and no game data input. Keep the build directory private.
 
+## How the code was brought up
+
+This summary moved here from the plan. The Windows probe first ran recovered encounter, timer, data array and network lifecycle code in a synthetic world. The [timer integration](#timer-host-boundary) uses a host allocator and a single game context. The [queue driver and actor lookups](#actor-lifecycle-and-update-queue) run against host-created actors. The [attribute engine](#recovered-attributes) uses recovered pooled storage and 18 reviewed formulas. [Health and resource updates](#health-and-resource-updates) run on the recovered queue, and a [synthetic duel](#synthetic-duel) exercises physical damage, regeneration, damage reduction and two deaths. The [compile survey](#compile-survey), the [desktop link](#desktop-link-and-inventory) and the [bulk link](#bulk-link-inventory) then led to the [full link](#full-link-and-first-boot), which has no unresolved symbols, boots the original server into a populated starting world and now serves the PC client through the gateway. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior.
+
 ## Reproduce
 
 From D3Sanctuary with the two repositories side by side, CMake, Visual Studio 2022 C++ tools with C++20 support and Python installed, run in PowerShell
@@ -242,7 +246,7 @@ python experiments/headless/link_server.py ../NSDiablo3Decomp build/simde --full
 ./build/desktop/full/d3_full_server.exe <game data folder>
 ```
 
-The folder can also come from `D3_GAME_DATA`. It is the console 2.7.7 data layout with a `CPKs` folder, extracted from your own copy. It is opened read-only. Without it the program stops cleanly with exit code 4 when it needs the archives. No window opens. The host opens a socket only when `D3_SERVE_PORT` is set, and only on 127.0.0.1. Keep the executable, the report and the logs in ignored build storage.
+The build also needs `cmake` on the path: it embeds the [SQL files](DATABASES.md) and, the first time, downloads SQLite into the build folder. The folder can also come from `D3_GAME_DATA`. It is the console 2.7.7 data layout with a `CPKs` folder, extracted from your own copy. It is opened read-only. Without it the program stops cleanly with exit code 4 when it needs the archives. No window opens. The host opens a socket only when `D3_SERVE_PORT` is set, and only on 127.0.0.1. Keep the executable, the report and the logs in ignored build storage.
 
 ### How missing symbols are handled
 
