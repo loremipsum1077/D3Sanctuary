@@ -49,7 +49,5 @@ The server saves the hero and returns it at fresh login. Selecting that hero ope
 the lobby as party leader. Start Game gets a local match, and the client shows the
 loading screen and connects to `127.0.0.1:6665`.
 
-Nothing in this repository listens on that port yet. The client sends message 16
-(join Battle.net game) unencrypted: a four-byte big-endian length, then the same bit
-packing as the recovered `XEncoder`. After that it sends only keepalives (217).
-A game world cannot be entered until a server there speaks the PC message formats.
+The [gateway](../docs/PC-COMPATIBILITY.md#playing-with-the-pc-client) listens there
+and connects the client to the Switch-data server. The hero can enter the world.

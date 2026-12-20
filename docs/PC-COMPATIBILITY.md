@@ -169,7 +169,7 @@ The 37 reported Switch-only IDs comprise camera controls 249 and 250, camera def
 
 `python tools/pc_messages.py "<install>/x64/Diablo III64.exe" build/messages.tsv` reads the message numbers, types and fields from the program file. It never starts the program. `D3_WRITE_MESSAGES` makes the recovered server write its own types in the same form. Both outputs are generated. Keep them below `build`.
 
-A comparison of both outputs confirmed the ranges and the layout differences in this section. The protocol hash from the tool equals the result of the program's own hash code, interpreted from the file. Three attributes also use wider ranges on PC: `Pet_Owner`, `Pet_Creator` and `Heavens_Fury_Attacker`. The server does not send the PC format yet.
+A comparison of both outputs confirmed the ranges and the layout differences in this section. The protocol hash from the tool equals the result of the program's own hash code, interpreted from the file. Three attributes also use wider ranges on PC: `Pet_Owner`, `Pet_Creator` and `Heavens_Fury_Attacker`.
 
 ### Layout observations
 
@@ -186,7 +186,30 @@ The original comparison estimated that about 210 of 240 shared descriptor types 
 | TradeMessage | Five item slots versus four. |
 | UIElementMessage | Maximum value 17 versus 0. |
 
-The size of `RareItemNameMessage` and one colour field in `DebugDrawPrimMessage` were not compared. Switch `Common/Networking/Network.cpp` uses `CreateFieldHash` on message descriptors for a protocol fingerprint. Layout differences may affect compatibility. The Windows fingerprint and mismatch behavior remain unverified.
+The size of `RareItemNameMessage` and one colour field in `DebugDrawPrimMessage` were not compared. Switch `Common/Networking/Network.cpp` uses `CreateFieldHash` on message descriptors for a protocol fingerprint. Layout differences may affect compatibility. See [the client run](#playing-with-the-pc-client) for the confirmed Windows fingerprint.
+
+## Playing with the PC client
+
+On 2026-12-20 the guarded Windows 2.8.0.99920 client entered a game run by the Switch 2.7.7 server code and data. A level 1 hero loaded on the Act I road, walked to the New Tristram gate and gained experience while the guards fought there. Conversation lines played. The server stayed up after the client left.
+
+1. Build the [full server](HYBRID.md#full-link-and-first-boot).
+2. Write both message tables below `build`: run the server once with `D3_WRITE_MESSAGES`, and run `tools/pc_messages.py`.
+3. Start the server with `D3_SERVE_PORT=6666`. `D3_HERO_NAME`, `D3_HERO_CLASS` (the class number) and `D3_HERO_FEMALE=1` describe the hero.
+4. Run `python tools/pc_gateway.py build/console-messages.tsv build/messages.tsv <Decomp>/src/X/Common/Attributes/FastAttributeDefs.inc`.
+5. Start the [login services](../bgs/README.md) and the guarded client, pick the hero and press Start Game.
+
+Facts that the run confirmed:
+
+- The game connection is plain TCP. Each packet is a four-byte length and the recovered bit packing.
+- The client sends its protocol hash when it joins. The table tool computes the same value now that it applies enum limits as the client does at startup.
+- The PC client ends the game with "The game assets between the client and the server don't match" for **any message it does not handle**. The text does not prove a data mismatch. The gateway drops the messages that only consoles use.
+
+Known gaps:
+
+- The hero is described by hand. The login server and the game server do not share it, and its progress is kept in memory only.
+- The interface shows the hero twice in the party list.
+- The hero's own attacks, loot, trading, town services, later areas and more than one player have not been tested.
+- Embedded hero, quest and crafting data is passed on unchanged. Its fields have not been compared.
 
 ## Battle.net login and session handoff
 
