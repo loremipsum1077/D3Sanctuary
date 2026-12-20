@@ -30,6 +30,11 @@ public:
     // except for a controlled local capture.
     bool dump_bodies = false;
 
+    // The web-auth login URL pushed to the client after Logon. It points at a page
+    // we serve on loopback; the client opens it to complete its credential step.
+    // The server may override it (e.g. from an environment variable) before use.
+    std::string web_auth_url = "http://127.0.0.1:40100/bnet/login";
+
     // True once the peer should be disconnected (bad handshake or a close frame).
     bool closed() const { return closed_; }
 
@@ -147,6 +152,10 @@ private:
             return handle_connect(msg);
         if (hash == service_hash::kAuthServer && msg.header.method_id == 1)
             return handle_logon(msg);
+        if (hash == service_hash::kAuthServer && msg.header.method_id == 7)
+            return handle_verify_web_credentials(msg);
+        if (hash == service_hash::kGameUtilities && msg.header.method_id == 1)
+            return handle_process_client_request(msg);
         if (hash == service_hash::kSession && msg.header.method_id == 1)
             return handle_create_session(msg);
         if (hash == service_hash::kAccount && msg.header.method_id == 30)
@@ -186,26 +195,81 @@ private:
         return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
     }
 
-    // AuthenticationService.Logon. Real Battle.net would run a password module
-    // exchange here; this private, offline server accepts any login and reports
-    // success straight away. We first answer the Logon RPC (NoData), then make a
-    // server-initiated call to the client's AuthenticationListener.OnLogonComplete
-    // (method 5) carrying a LogonResult with error_code 0 and synthetic account
-    // ids. No credential is checked and none is needed.
+    // AuthenticationService.Logon. The retail client can be driven two ways here:
+    // a web-auth challenge (ChallengeListener.OnExternalChallenge), or an immediate
+    // offline accept. In testing the challenge path stalled (the client acks it and
+    // waits on the Battle.net Agent, which talks to the real service), while pushing
+    // OnLogonComplete directly got furthest (the client reaches "Connected" and goes
+    // on to GetAccountState/CreateSession). So this offline server accepts straight
+    // away: answer the Logon RPC (NoData), then push OnLogonComplete(success) and
+    // OnGameAccountSelected. No credential is checked and none is needed.
     std::vector<uint8_t> handle_logon(const Message &msg) {
-        log("AuthenticationService.Logon -> NoData + OnLogonComplete(ok)");
+        log("AuthenticationService.Logon -> NoData + OnLogonComplete + OnGameAccountSelected");
         auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        auto done = complete_logon();
+        out.insert(out.end(), done.begin(), done.end());
+        return out;
+    }
 
+    // Pushes OnLogonComplete(success) + OnGameAccountSelected to the client. Shared
+    // by the direct Logon path and the VerifyWebCredentials path.
+    std::vector<uint8_t> complete_logon() {
+        std::vector<uint8_t> out;
         LogonResult result;
         result.error_code = 0;
         result.account_id = {0x100000000ULL, 1};
         result.game_account_id.push_back({0x200000000ULL, 1});
-        auto call = ws::encode(ws::Binary,
-                               build_request(service_hash::kAuthClient, /*OnLogonComplete*/ 5,
-                                             server_token_, result.serialize()));
+        result.battle_tag = "Tester#1234";
+        result.available_region.push_back(1);
+        result.connected_region = 1;
+        result.geoip_country = "US";
+        auto complete = ws::encode(
+            ws::Binary, build_request(service_hash::kAuthClient, /*OnLogonComplete*/ 5,
+                                      server_token_, result.serialize()));
         server_token_ += 2;
-        out.insert(out.end(), call.begin(), call.end());
+        out.insert(out.end(), complete.begin(), complete.end());
+
+        GameAccountSelectedRequest sel;
+        sel.result = 0;
+        sel.game_account = {0x200000000ULL, 1};
+        auto sel_call = ws::encode(
+            ws::Binary, build_request(service_hash::kAuthClient,
+                                      /*OnGameAccountSelected*/ 14, server_token_,
+                                      sel.serialize()));
+        server_token_ += 2;
+        out.insert(out.end(), sel_call.begin(), sel_call.end());
         return out;
+    }
+
+    // AuthenticationService.VerifyWebCredentials (method 7): the client calls this
+    // after its web login. We accept any credential, answer NoData, then push
+    // OnLogonComplete (full result) and OnGameAccountSelected so the client treats
+    // credentials as authenticated and goes on to request its heroes.
+    std::vector<uint8_t> handle_verify_web_credentials(const Message &msg) {
+        log("AuthenticationService.VerifyWebCredentials -> NoData + "
+            "OnLogonComplete(ok) + OnGameAccountSelected");
+        auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        auto done = complete_logon();
+        out.insert(out.end(), done.begin(), done.end());
+        return out;
+    }
+
+    // GameUtilities.ProcessClientRequest (method 1): the client wraps a D3 message
+    // in here. We log the D3 message id and answer the hero-list request (id 0)
+    // with an empty hero digest list so the client reaches the character screen;
+    // other ids get an empty CustomMessage for now so the client is not left
+    // waiting while we learn which ones it needs.
+    std::vector<uint8_t> handle_process_client_request(const Message &msg) {
+        D3ClientRequest req = parse_d3_client_request(msg.body);
+        char buf[80];
+        std::snprintf(buf, sizeof(buf),
+                      "GameUtilities.ProcessClientRequest d3_msg_id=%lld",
+                      static_cast<long long>(req.msg_id));
+        log(buf);
+        std::vector<uint8_t> d3_reply;
+        if (req.msg_id == 0) d3_reply = empty_hero_digest_list();
+        return ws::encode(ws::Binary,
+                          build_response(msg.header, build_client_response(d3_reply), 0));
     }
 
     // SessionService.CreateSession: hand back a session id so the client has a

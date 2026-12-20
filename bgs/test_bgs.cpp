@@ -273,6 +273,107 @@ int main() {
             else lr.skip(wt);
         }
         CHECK(ok);
+
+        // Third frame: OnGameAccountSelected (method 14).
+        std::vector<uint8_t> rest3(rest.begin() + u2, rest.end());
+        ws::Frame f3; size_t u3 = 0;
+        CHECK(ws::decode(rest3, f3, u3));
+        Message ga = parse_message(f3.payload);
+        CHECK(ga.header.method_id == 14);
+        CHECK(ga.header.service_hash.value() == service_hash::kAuthClient);
+    }
+
+    // --- VerifyWebCredentials: ack + OnLogonComplete(success) + OnGameAccountSelected ---
+    {
+        Session s;
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+
+        Header h;
+        h.service_id = 0; h.method_id = 7; h.token = 9;
+        h.service_hash = service_hash::kAuthServer;
+        auto body = hex("0a04746573740a04"); // a token-ish blob; handler ignores it
+        auto frame = client_frame(ws::Binary, build_message(h, body));
+        auto reply = s.feed(frame.data(), frame.size());
+        CHECK(!reply.empty());
+
+        // Frame 1: NoData ack.
+        ws::Frame f1; size_t u1 = 0;
+        CHECK(ws::decode(reply, f1, u1));
+        Message ack = parse_message(f1.payload);
+        CHECK(ack.header.service_id == kResponseServiceId);
+        CHECK(ack.header.token == 9);
+
+        // Frame 2: OnLogonComplete (method 5) with error_code 0.
+        std::vector<uint8_t> rest(reply.begin() + u1, reply.end());
+        ws::Frame f2; size_t u2 = 0;
+        CHECK(ws::decode(rest, f2, u2));
+        Message lc = parse_message(f2.payload);
+        CHECK(lc.header.service_id == 0);
+        CHECK(lc.header.method_id == 5);
+        CHECK(lc.header.service_hash.value() == service_hash::kAuthClient);
+
+        // Frame 3: OnGameAccountSelected (method 14).
+        std::vector<uint8_t> rest2(rest.begin() + u2, rest.end());
+        ws::Frame f3; size_t u3 = 0;
+        CHECK(ws::decode(rest2, f3, u3));
+        Message ga = parse_message(f3.payload);
+        CHECK(ga.header.service_id == 0);
+        CHECK(ga.header.method_id == 14);
+        CHECK(ga.header.service_hash.value() == service_hash::kAuthClient);
+    }
+
+    // --- GameUtilities.ProcessClientRequest: hero-list request (D3 id 0) answered ---
+    {
+        Session s;
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+
+        // Build a ClientRequest: attribute[0] unused, attribute[1].value.int_value=0
+        // (D3 msg id 0), attribute[2].value.message_value={} (empty payload).
+        auto attr_int = [](int64_t v) {
+            ProtoWriter var; var.varint_field(3, (uint64_t)v);
+            ProtoWriter a; a.string_field(1, "cmdId"); a.message_field(2, var.take());
+            return a.take();
+        };
+        ProtoWriter cr;
+        { ProtoWriter a; a.string_field(1, "x"); cr.message_field(1, a.take()); } // attr[0]
+        cr.message_field(1, attr_int(0));                                          // attr[1]
+        { ProtoWriter var; var.bytes_field(7, std::vector<uint8_t>{});
+          ProtoWriter a; a.string_field(1, "payload"); a.message_field(2, var.take());
+          cr.message_field(1, a.take()); }                                         // attr[2]
+
+        Header h;
+        h.service_id = 0; h.method_id = 1; h.token = 11;
+        h.service_hash = service_hash::kGameUtilities;
+        auto frame = client_frame(ws::Binary, build_message(h, cr.take()));
+        auto reply = s.feed(frame.data(), frame.size());
+        CHECK(!reply.empty());
+        ws::Frame rf; size_t u = 0;
+        CHECK(ws::decode(reply, rf, u));
+        Message rm = parse_message(rf.payload);
+        CHECK(rm.header.service_id == kResponseServiceId);
+        CHECK(rm.header.token == 11);
+        // Response body is a ClientResponse with a "CustomMessage" attribute.
+        bool saw_custom = false;
+        ProtoReader rr(rm.body);
+        while (!rr.done()) {
+            WireType wt; uint32_t f = rr.tag(wt);
+            if (f == 1 && wt == WireType::Bytes) {
+                auto a = rr.bytes(); ProtoReader ar(a);
+                while (!ar.done()) {
+                    WireType awt; uint32_t af = ar.tag(awt);
+                    if (af == 1 && awt == WireType::Bytes) {
+                        if (ar.str() == "CustomMessage") saw_custom = true;
+                    } else ar.skip(awt);
+                }
+            } else rr.skip(wt);
+        }
+        CHECK(saw_custom);
     }
 
     // --- post-logon: CreateSession and GetAccountState from captured bytes ---

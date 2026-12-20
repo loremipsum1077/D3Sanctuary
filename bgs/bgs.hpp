@@ -33,6 +33,12 @@ constexpr uint32_t kAuthClient = 0x71240E35; // bnet.protocol.authentication.Aut
                                              // (the listener the server calls on the client)
 constexpr uint32_t kAccount = 0x62DA0891;    // bnet.protocol.account.AccountService
 constexpr uint32_t kSession = 0x1E688C05;    // bnet.protocol.session.SessionService
+constexpr uint32_t kGameUtilities = 0x3FC1274D;       // bnet.protocol.game_utilities.GameUtilities
+constexpr uint32_t kNotificationListener = 0xE1CB2EA8; // bnet.protocol.notification.NotificationListener
+                                                       // (the listener the server pushes to on the client)
+constexpr uint32_t kNotificationService = 0x0CBE3C43;  // bnet.protocol.notification.NotificationService
+constexpr uint32_t kChallengeListener = 0x9431013E;    // bnet.protocol.challenge.ChallengeListener
+                                                       // (the listener the server pushes the web-auth challenge to)
 }
 
 // A response carries this value in Header.service_id instead of a target service.
@@ -197,14 +203,61 @@ struct EntityId {
 // report the result. For this private, offline server we report success with
 // synthetic account ids: there is no real Blizzard account or credential check.
 struct LogonResult {
-    uint32_t error_code = 0;
-    EntityId account_id;
-    std::vector<EntityId> game_account_id;
+    uint32_t error_code = 0;         // 1 (required; 0 = success)
+    EntityId account_id;             // 2
+    std::vector<EntityId> game_account_id; // 3 (repeated)
+    std::string email;               // 4
+    std::vector<uint32_t> available_region; // 5 (repeated)
+    uint32_t connected_region = 0;   // 6
+    std::string battle_tag;          // 7
+    std::string geoip_country;       // 8
+    std::vector<uint8_t> session_key; // 9 (bytes)
+    bool restricted_mode = false;    // 10
     std::vector<uint8_t> serialize() const {
         ProtoWriter w;
         w.varint_field(1, error_code);
         w.message_field(2, account_id.serialize());
         for (const auto &g : game_account_id) w.message_field(3, g.serialize());
+        if (!email.empty()) w.string_field(4, email);
+        for (uint32_t r : available_region) w.varint_field(5, r);
+        if (connected_region) w.varint_field(6, connected_region);
+        if (!battle_tag.empty()) w.string_field(7, battle_tag);
+        if (!geoip_country.empty()) w.string_field(8, geoip_country);
+        if (!session_key.empty()) w.bytes_field(9, session_key);
+        if (restricted_mode) w.varint_field(10, 1);
+        return w.take();
+    }
+};
+
+// --- bgs.protocol.challenge.v1.ChallengeExternalRequest ---
+//   string payload_type = 1;  bytes payload = 2;
+// The server pushes this to the client's ChallengeListener.OnExternalChallenge to
+// drive web authentication: payload_type "web_auth_url" and payload a login URL
+// the client opens. Here the URL points at a loopback page we serve ourselves.
+struct ChallengeExternalRequest {
+    std::string payload_type;
+    std::string payload;
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.string_field(1, payload_type);
+        w.string_field(2, payload);
+        return w.take();
+    }
+};
+
+// --- bgs.protocol.authentication.v1.GameAccountSelectedRequest ---
+//   uint32   result       = 1;  (0 = ok)
+//   EntityId game_account = 2;
+// The server pushes this to the client's AuthenticationListener.OnGameAccountSelected
+// after logon to say which game account is now active. Without it the client never
+// starts asking for its heroes and stalls at "Retrieving Hero List".
+struct GameAccountSelectedRequest {
+    uint32_t result = 0;
+    EntityId game_account;
+    std::vector<uint8_t> serialize() const {
+        ProtoWriter w;
+        w.varint_field(1, result);
+        w.message_field(2, game_account.serialize());
         return w.take();
     }
 };
@@ -260,5 +313,86 @@ struct GetAccountStateResponse {
         return w.take();
     }
 };
+
+// --- GameUtilities.ProcessClientRequest plumbing ---
+// The D3 client wraps a Diablo-specific request inside a generic bnet ClientRequest:
+//   ClientRequest { repeated Attribute attribute = 1; ... }
+//   Attribute     { string name = 1; Variant value = 2; }
+//   Variant       { int64 int_value = 3; ...; bytes message_value = 7; ... }
+// The D3 message id is the 2nd attribute's int_value; the D3 payload is the 3rd
+// attribute's message_value (positional, names ignored). The reply is a
+// ClientResponse carrying one Attribute { name="CustomMessage", value.message_value
+// = <serialized D3 reply bytes> }.
+struct D3ClientRequest {
+    int64_t msg_id = -1;
+    std::vector<uint8_t> payload;
+};
+
+inline D3ClientRequest parse_d3_client_request(const std::vector<uint8_t> &body) {
+    D3ClientRequest out;
+    ProtoReader r(body.data(), body.size());
+    int attr_index = 0;
+    while (!r.done()) {
+        WireType wt;
+        uint32_t f = r.tag(wt);
+        if (f == 1 && wt == WireType::Bytes) {
+            std::vector<uint8_t> attr = r.bytes();
+            ProtoReader ar(attr.data(), attr.size());
+            int64_t iv = 0;
+            bool has_iv = false;
+            std::vector<uint8_t> mv;
+            bool has_mv = false;
+            while (!ar.done()) {
+                WireType awt;
+                uint32_t af = ar.tag(awt);
+                if (af == 2 && awt == WireType::Bytes) {
+                    std::vector<uint8_t> var = ar.bytes();
+                    ProtoReader vr(var.data(), var.size());
+                    while (!vr.done()) {
+                        WireType vwt;
+                        uint32_t vf = vr.tag(vwt);
+                        if (vf == 3 && vwt == WireType::Varint) {
+                            iv = static_cast<int64_t>(vr.varint());
+                            has_iv = true;
+                        } else if (vf == 7 && vwt == WireType::Bytes) {
+                            mv = vr.bytes();
+                            has_mv = true;
+                        } else {
+                            vr.skip(vwt);
+                        }
+                    }
+                } else {
+                    ar.skip(awt);
+                }
+            }
+            if (attr_index == 1 && has_iv) out.msg_id = iv;
+            if (attr_index == 2 && has_mv) out.payload = mv;
+            attr_index++;
+        } else {
+            r.skip(wt);
+        }
+    }
+    return out;
+}
+
+// Builds a ClientResponse { Attribute attribute = 1 } with one
+// Attribute { name="CustomMessage", value = Variant { message_value = reply } }.
+inline std::vector<uint8_t> build_client_response(const std::vector<uint8_t> &d3_reply) {
+    ProtoWriter variant;
+    variant.bytes_field(7, d3_reply); // Variant.message_value
+    ProtoWriter attr;
+    attr.string_field(1, "CustomMessage"); // Attribute.name
+    attr.message_field(2, variant.take()); // Attribute.value
+    ProtoWriter resp;
+    resp.message_field(1, attr.take()); // ClientResponse.attribute
+    return resp.take();
+}
+
+// --- D3.GameMessage.HeroDigestListResponse { repeated Digest digest_list = 1; } ---
+// An empty list is valid: the client shows the character screen with no heroes.
+inline std::vector<uint8_t> empty_hero_digest_list() {
+    ProtoWriter w; // no digest_list entries
+    return w.take();
+}
 
 } // namespace bgs
