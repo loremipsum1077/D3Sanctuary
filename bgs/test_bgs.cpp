@@ -326,16 +326,16 @@ int main() {
         s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
 
         // Build a ClientRequest: attribute[0] unused, attribute[1].value.int_value=0
-        // (D3 msg id 0), attribute[2].value.message_value={} (empty payload).
+        // (D3 msg id 0), attribute[2].value.blob_value={} (empty payload).
         auto attr_int = [](int64_t v) {
-            ProtoWriter var; var.varint_field(3, (uint64_t)v);
+            ProtoWriter var; var.varint_field(2, (uint64_t)v);
             ProtoWriter a; a.string_field(1, "cmdId"); a.message_field(2, var.take());
             return a.take();
         };
         ProtoWriter cr;
         { ProtoWriter a; a.string_field(1, "x"); cr.message_field(1, a.take()); } // attr[0]
         cr.message_field(1, attr_int(0));                                          // attr[1]
-        { ProtoWriter var; var.bytes_field(7, std::vector<uint8_t>{});
+        { ProtoWriter var; var.bytes_field(5, std::vector<uint8_t>{});
           ProtoWriter a; a.string_field(1, "payload"); a.message_field(2, var.take());
           cr.message_field(1, a.take()); }                                         // attr[2]
 
@@ -413,9 +413,7 @@ int main() {
         CHECK(am.header.token == 2);
     }
 
-    // --- after CreateSession, the first KeepAlive carries the InitialLoginData push ---
-    // CreateSession no longer pushes inline (the client is still wiring up its
-    // per-account subsystems then); the push waits for the first keepalive.
+    // --- CreateSession establishes the session; initial login waits for request 6 ---
     {
         Session s;
         std::string upgrade =
@@ -430,25 +428,117 @@ int main() {
                          "34366e571d53556e6528d08c063209446961626c6f4949493a00");
         auto sframe = client_frame(ws::Binary, build_message(hs, sbody));
         auto sreply = s.feed(sframe.data(), sframe.size());
-        // CreateSession returns only the session response - no inline notification.
+        // Session creation sends a response and a matching session notification.
         ws::Frame sf; size_t su = 0;
         CHECK(ws::decode(sreply, sf, su));
-        CHECK(su == sreply.size());
+        Message session_response = parse_message(sf.payload);
+        CHECK(session_response.header.service_id == kResponseServiceId);
+        std::vector<uint8_t> pending(sreply.begin() + su, sreply.end());
+        ws::Frame session_notice_frame; size_t session_notice_used = 0;
+        CHECK(ws::decode(pending, session_notice_frame, session_notice_used));
+        CHECK(session_notice_used == pending.size());
+        Message created = parse_message(session_notice_frame.payload);
+        CHECK(created.header.service_hash == service_hash::kSessionListener);
+        CHECK(created.header.method_id == 1);
+        CHECK(created.header.service_id == 0);
 
-        // First KeepAlive would normally be silent, but now it carries the push.
+        // A keepalive alone must not trigger login data before the client's
+        // InitialLoginDataRequest (custom message 6).
         Header hk;
         hk.service_id = 0; hk.method_id = 5; hk.token = 7;
         hk.service_hash = service_hash::kConnection;
         auto kframe = client_frame(ws::Binary, build_message(hk, {}));
-        auto kreply = s.feed(kframe.data(), kframe.size());
+        CHECK(s.feed(kframe.data(), kframe.size()).empty());
+
+        ProtoWriter request;
+        { ProtoWriter a; a.string_field(1, "Version"); request.message_field(1, a.take()); }
+        { ProtoWriter v; v.varint_field(2, 6);
+          ProtoWriter a; a.string_field(1, "CustomMessageId"); a.message_field(2, v.take());
+          request.message_field(1, a.take()); }
+        { ProtoWriter v; v.bytes_field(5, std::vector<uint8_t>{});
+          ProtoWriter a; a.string_field(1, "CustomMessage"); a.message_field(2, v.take());
+          request.message_field(1, a.take()); }
+        Header hr;
+        hr.service_id = 0; hr.method_id = 1; hr.token = 8;
+        hr.service_hash = 0x5DBB51C2; // observed v2 custom-message service
+        auto rframe = client_frame(ws::Binary, build_message(hr, request.take()));
+        auto rreply = s.feed(rframe.data(), rframe.size());
+        ws::Frame rf; size_t ru = 0;
+        CHECK(ws::decode(rreply, rf, ru));
+        Message queued = parse_message(rf.payload);
+        CHECK(queued.header.token == 8);
+        uint32_t queued_service_id = 0;
+        bool saw_timeout = false;
+        ProtoReader qr(queued.body);
+        while (!qr.done()) {
+            WireType wt; uint32_t f = qr.tag(wt);
+            if (f != 1 || wt != WireType::Bytes) { qr.skip(wt); continue; }
+            auto attr = qr.bytes(); ProtoReader ar(attr);
+            while (!ar.done()) {
+                WireType awt; uint32_t af = ar.tag(awt);
+                if (af != 2 || awt != WireType::Bytes) { ar.skip(awt); continue; }
+                auto variant = ar.bytes(); ProtoReader vr(variant);
+                while (!vr.done()) {
+                    WireType vwt; uint32_t vf = vr.tag(vwt);
+                    if (vf != 5 || vwt != WireType::Bytes) { vr.skip(vwt); continue; }
+                    auto payload = vr.bytes(); ProtoReader pr(payload);
+                    while (!pr.done()) {
+                        WireType pwt; uint32_t pf = pr.tag(pwt);
+                        if (pf == 1 && pwt == WireType::Varint)
+                            queued_service_id = static_cast<uint32_t>(pr.varint());
+                        else if (pf == 2 && pwt == WireType::Varint)
+                            saw_timeout = pr.varint() == 1800;
+                        else pr.skip(pwt);
+                    }
+                }
+            }
+        }
+        CHECK(queued_service_id == 1);
+        CHECK(saw_timeout);
+
+        // The matching notification follows the queued response in the same
+        // ordered WebSocket stream; this client does not send a keepalive here.
+        std::vector<uint8_t> kreply(rreply.begin() + ru, rreply.end());
         CHECK(!kreply.empty());
         ws::Frame nf; size_t nu = 0;
         CHECK(ws::decode(kreply, nf, nu));
         Message nm = parse_message(nf.payload);
         CHECK(nm.header.service_hash.value() == service_hash::kNotificationListener);
         CHECK(nm.header.method_id == 1);  // OnNotificationReceived
+        // The queued response and the later notification must identify the same
+        // initial-login service; otherwise the client discards the notification.
+        bool saw_matching_service_id = false;
+        ProtoReader nr(nm.body);
+        while (!nr.done()) {
+            WireType wt; uint32_t f = nr.tag(wt);
+            if (f != 4 || wt != WireType::Bytes) { nr.skip(wt); continue; }
+            auto attr = nr.bytes(); ProtoReader ar(attr);
+            std::string name;
+            std::vector<uint8_t> payload;
+            while (!ar.done()) {
+                WireType awt; uint32_t af = ar.tag(awt);
+                if (af == 1 && awt == WireType::Bytes) name = ar.str();
+                else if (af == 2 && awt == WireType::Bytes) {
+                    auto variant = ar.bytes(); ProtoReader vr(variant);
+                    while (!vr.done()) {
+                        WireType vwt; uint32_t vf = vr.tag(vwt);
+                        if (vf == 7 && vwt == WireType::Bytes) payload = vr.bytes();
+                        else vr.skip(vwt);
+                    }
+                } else ar.skip(awt);
+            }
+            if (name != "D3.NotificationMessage.Payload") continue;
+            ProtoReader response(payload);
+            while (!response.done()) {
+                WireType rwt; uint32_t field = response.tag(rwt);
+                if (field == 2 && rwt == WireType::Varint)
+                    saw_matching_service_id = response.varint() == queued_service_id;
+                else response.skip(rwt);
+            }
+        }
+        CHECK(saw_matching_service_id);
 
-        // The push happens once: a second KeepAlive is silent again.
+        // The push happens once: a subsequent KeepAlive is silent.
         auto kreply2 = s.feed(kframe.data(), kframe.size());
         CHECK(kreply2.empty());
     }

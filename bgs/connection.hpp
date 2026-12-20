@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <ctime>
 #include <functional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -157,10 +158,30 @@ private:
             return handle_logon(msg);
         if (hash == service_hash::kAuthServer && msg.header.method_id == 7)
             return handle_verify_web_credentials(msg);
+        if (hash == service_hash::kAuthServer && msg.header.method_id == 6) {
+            log("AuthenticationService.SelectGameAccount -> NoData");
+            return ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        }
         if (hash == service_hash::kGameUtilities && msg.header.method_id == 1)
             return handle_process_client_request(msg);
+        if (hash == service_hash::kNotificationService && msg.header.method_id == 6) {
+            log("NotificationService method 6 -> NoData");
+            return ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        }
+        if (hash == 0x5DBB51C2 && msg.header.method_id == 1) {
+            try {
+                auto request = parse_d3_client_request(msg.body);
+                if (request.msg_id != 270)
+                    log("GameUtilities v2 custom-message RPC d3_msg_id=" + std::to_string(request.msg_id));
+                return handle_process_client_request(msg);
+            } catch (const std::exception &) {
+                log("candidate custom-message RPC was not a ClientRequest");
+            }
+        }
         if (hash == service_hash::kSession && msg.header.method_id == 1)
             return handle_create_session(msg);
+        if (hash == service_hash::kResources && msg.header.method_id == 1)
+            return handle_get_content_handle(msg);
         if (hash == service_hash::kAccount && msg.header.method_id == 30)
             return handle_get_account_state(msg);
         if (hash == service_hash::kAccount && msg.header.method_id == 25) {
@@ -174,11 +195,9 @@ private:
             // it periodically and expects nothing back. Replying (even an empty OK)
             // is an unexpected message that makes the client treat the link as
             // unhealthy ("Disconnected from Diablo Network"), so stay silent.
-            // We piggy-back the initial-login push on the first keepalive after the
-            // session is created: by then the client's per-account subsystems exist,
-            // so OnInitialLoginData does not crash on a not-yet-created one. The push
-            // is a separate server-initiated notification, not a keepalive reply.
-            if (session_created_ && !initial_login_sent_) {
+            // Send the initial-login push only after the client requested it and
+            // received the queued response. The push is a separate notification.
+            if (session_created_ && initial_login_requested_ && !initial_login_sent_) {
                 initial_login_sent_ = true;
                 return build_initial_login_push();
             }
@@ -243,6 +262,8 @@ private:
         result.available_region.push_back(1);
         result.connected_region = 1;
         result.geoip_country = "US";
+        result.session_key = session_key();
+        result.client_id = "local-client-1";
 
         auto complete = ws::encode(
             ws::Binary, build_request(service_hash::kAuthClient, /*OnLogonComplete*/ 5,
@@ -254,11 +275,9 @@ private:
 
     // AuthenticationService.VerifyWebCredentials (method 7): the client calls this
     // after its web login. We accept any credential, answer NoData, then push
-    // OnLogonComplete (full result) and OnGameAccountSelected so the client treats
-    // credentials as authenticated and goes on to request its heroes.
+    // OnLogonComplete (full result). Account selection is a later client action.
     std::vector<uint8_t> handle_verify_web_credentials(const Message &msg) {
-        log("AuthenticationService.VerifyWebCredentials -> NoData + "
-            "OnLogonComplete(ok) + OnGameAccountSelected");
+        log("AuthenticationService.VerifyWebCredentials -> NoData + OnLogonComplete(ok)");
         auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
         auto done = complete_logon();
         out.insert(out.end(), done.begin(), done.end());
@@ -276,27 +295,90 @@ private:
         std::snprintf(buf, sizeof(buf),
                       "GameUtilities.ProcessClientRequest d3_msg_id=%lld",
                       static_cast<long long>(req.msg_id));
-        log(buf);
+        if (req.msg_id != 270) log(buf);
         std::vector<uint8_t> d3_reply;
         if (req.msg_id == 0) d3_reply = empty_hero_digest_list();
-        return ws::encode(ws::Binary,
-                          build_response(msg.header, build_client_response(d3_reply), 0));
+        if (req.msg_id == 6) {
+            initial_login_requested_ = true;
+            d3_reply = initial_login_queued_response(kInitialLoginServiceId);
+            log("  -> InitialLoginDataQueuedResponse(service_id=1)");
+        }
+        auto out = ws::encode(ws::Binary,
+                              build_response(msg.header, build_client_response(d3_reply), 0));
+        if (req.msg_id == 6 && session_created_ && !initial_login_sent_) {
+            initial_login_sent_ = true;
+            auto notification = build_initial_login_push();
+            out.insert(out.end(), notification.begin(), notification.end());
+            log("  -> OnInitialLoginData immediately after queued response");
+        }
+        return out;
     }
 
     // SessionService.CreateSession: hand back a session id so the client has a
     // session to carry. A private server can mint any id.
     std::vector<uint8_t> handle_create_session(const Message &msg) {
-        log("SessionService.CreateSession -> CreateSessionResponse");
+        log("SessionService.CreateSession -> CreateSessionResponse + OnSessionCreated");
         CreateSessionResponse resp;
         resp.session_id = "d3-session-" + std::to_string(++session_counter_);
-        // The client then sits on "Retrieving Hero List" and waits for the server to
-        // push the initial login data. We do NOT push it inline here: the client is
-        // still wiring up its per-account subsystems at this point, and pushing too
-        // early makes OnInitialLoginData dereference a not-yet-created subsystem and
-        // crash. We push on the first keepalive instead (see handle_frame), by which
-        // time those subsystems exist.
+        // Initial login data follows the client's custom message 6 request. Do
+        // not push it at session creation, before that request is observed.
         session_created_ = true;
-        return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
+        auto out = ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
+        // The session is usable only after the client receives its session
+        // notification. Use the same runtime key and identity as logon.
+        ProtoWriter account; account.fixed32_field(1, 1);
+        GameAccountHandle game; game.id = 1; game.program = kProgramD3; game.region = 1;
+        ProtoWriter identity;
+        identity.message_field(1, account.take());
+        identity.message_field(2, game.serialize());
+        ProtoWriter notice;
+        notice.message_field(1, identity.take());
+        notice.varint_field(2, 0);
+        notice.string_field(3, resp.session_id);
+        notice.bytes_field(4, session_key());
+        notice.string_field(5, "local-client-1");
+        auto push = ws::encode(ws::Binary,
+            build_request(service_hash::kSessionListener, 1, server_token_, notice.take()));
+        server_token_ += 2;
+        out.insert(out.end(), push.begin(), push.end());
+        return out;
+    }
+
+    const std::vector<uint8_t> &session_key() {
+        if (session_key_.empty()) {
+            std::random_device random;
+            for (size_t i = 0; i < 64; ++i)
+                session_key_.push_back(static_cast<uint8_t>(random()));
+        }
+        return session_key_;
+    }
+
+    std::vector<uint8_t> handle_get_content_handle(const Message &msg) {
+        // Serve a compressed synthetic WordFilters message on loopback.
+        // The hash covers its complete local resource envelope.
+        uint32_t usage = 0;
+        ProtoReader request(msg.body);
+        while (!request.done()) {
+            WireType type; uint32_t field = request.tag(type);
+            if (field == 2 && type == WireType::Fixed32)
+                usage = request.fixed32();
+            else if (field == 2 && type == WireType::Varint)
+                usage = static_cast<uint32_t>(request.varint());
+            else request.skip(type);
+        }
+        const uint8_t empty_sha256[] = {
+            0xd7,0x63,0xd8,0xdd,0xf7,0x95,0xd9,0x94,
+            0x62,0xd1,0x1f,0xa6,0x1e,0x47,0x7e,0x2d,
+            0x3d,0x2b,0x83,0x33,0x9f,0x43,0x59,0x18,
+            0x2d,0x14,0xe0,0x6b,0x0d,0xc5,0x4c,0xd8
+        };
+        ProtoWriter handle;
+        handle.fixed32_field(1, 1);
+        handle.fixed32_field(2, usage);
+        handle.bytes_field(3, std::vector<uint8_t>(empty_sha256, empty_sha256 + sizeof(empty_sha256)));
+        handle.string_field(4, "http://127.0.0.1:40100/resource/empty-wordfilters");
+        log("ResourcesService.GetContentHandle -> local synthetic resource");
+        return ws::encode(ws::Binary, build_response(msg.header, handle.take(), 0));
     }
 
     // Builds the OnNotificationReceived(InitialLoginData) push frame.
@@ -307,7 +389,8 @@ private:
         auto notif = ws::encode(
             ws::Binary, build_request(service_hash::kNotificationListener,
                                       /*OnNotificationReceived*/ 1, server_token_,
-                                      build_initial_login_notification(account_id, game_account_id)));
+                                      build_initial_login_notification(account_id, game_account_id,
+                                                                       kInitialLoginServiceId)));
         server_token_ += 2;
         return notif;
     }
@@ -322,10 +405,13 @@ private:
 
     std::vector<uint8_t> in_;
     uint32_t session_counter_ = 0;
+    std::vector<uint8_t> session_key_;
     uint32_t server_token_ = 2; // token space for server-initiated calls
     bool upgraded_ = false;
     bool closed_ = false;
     bool session_created_ = false;     // CreateSession handled; ready to push login data
+    static constexpr uint32_t kInitialLoginServiceId = 1;
+    bool initial_login_requested_ = false;
     bool initial_login_sent_ = false;  // InitialLoginData push already sent once
     uint32_t client_counter_ = 0;
 };

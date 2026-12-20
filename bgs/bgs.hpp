@@ -33,6 +33,8 @@ constexpr uint32_t kAuthClient = 0x71240E35; // bnet.protocol.authentication.Aut
                                              // (the listener the server calls on the client)
 constexpr uint32_t kAccount = 0x62DA0891;    // bnet.protocol.account.AccountService
 constexpr uint32_t kSession = 0x1E688C05;    // bnet.protocol.session.SessionService
+constexpr uint32_t kSessionListener = 0x7FE36B32; // bnet.protocol.session.SessionListener
+constexpr uint32_t kResources = 0xECBE75BA; // bnet.protocol.resources.ResourcesService
 constexpr uint32_t kGameUtilities = 0x3FC1274D;       // bnet.protocol.game_utilities.GameUtilities
 constexpr uint32_t kNotificationListener = 0xE1CB2EA8; // bnet.protocol.notification.NotificationListener
                                                        // (the listener the server pushes to on the client)
@@ -228,6 +230,7 @@ struct LogonResult {
     std::string geoip_country;       // 8
     std::vector<uint8_t> session_key; // 9 (bytes)
     bool restricted_mode = false;    // 10
+    std::string client_id;           // 11
     std::vector<uint8_t> serialize() const {
         ProtoWriter w;
         w.varint_field(1, error_code);
@@ -240,6 +243,7 @@ struct LogonResult {
         if (!geoip_country.empty()) w.string_field(8, geoip_country);
         if (!session_key.empty()) w.bytes_field(9, session_key);
         if (restricted_mode) w.varint_field(10, 1);
+        if (!client_id.empty()) w.string_field(11, client_id);
         return w.take();
     }
 };
@@ -338,10 +342,10 @@ struct GetAccountStateResponse {
 // The D3 client wraps a Diablo-specific request inside a generic bnet ClientRequest:
 //   ClientRequest { repeated Attribute attribute = 1; ... }
 //   Attribute     { string name = 1; Variant value = 2; }
-//   Variant       { int64 int_value = 3; ...; bytes message_value = 7; ... }
+//   Variant       { int64 int_value = 2; ...; bytes blob_value = 5; ... }
 // The D3 message id is the 2nd attribute's int_value; the D3 payload is the 3rd
-// attribute's message_value (positional, names ignored). The reply is a
-// ClientResponse carrying one Attribute { name="CustomMessage", value.message_value
+// attribute's blob_value (positional, names ignored). The reply is a
+// ClientResponse carrying one Attribute { name="CustomMessage", value.blob_value
 // = <serialized D3 reply bytes> }.
 struct D3ClientRequest {
     int64_t msg_id = -1;
@@ -371,10 +375,10 @@ inline D3ClientRequest parse_d3_client_request(const std::vector<uint8_t> &body)
                     while (!vr.done()) {
                         WireType vwt;
                         uint32_t vf = vr.tag(vwt);
-                        if (vf == 3 && vwt == WireType::Varint) {
+                        if (vf == 2 && vwt == WireType::Varint) {
                             iv = static_cast<int64_t>(vr.varint());
                             has_iv = true;
-                        } else if (vf == 7 && vwt == WireType::Bytes) {
+                        } else if (vf == 5 && vwt == WireType::Bytes) {
                             mv = vr.bytes();
                             has_mv = true;
                         } else {
@@ -396,10 +400,10 @@ inline D3ClientRequest parse_d3_client_request(const std::vector<uint8_t> &body)
 }
 
 // Builds a ClientResponse { Attribute attribute = 1 } with one
-// Attribute { name="CustomMessage", value = Variant { message_value = reply } }.
+// Attribute { name="CustomMessage", value = Variant { blob_value = reply } }.
 inline std::vector<uint8_t> build_client_response(const std::vector<uint8_t> &d3_reply) {
     ProtoWriter variant;
-    variant.bytes_field(7, d3_reply); // Variant.message_value
+    variant.bytes_field(5, d3_reply); // Variant.blob_value (v2)
     ProtoWriter attr;
     attr.string_field(1, "CustomMessage"); // Attribute.name
     attr.message_field(2, variant.take()); // Attribute.value
@@ -412,6 +416,14 @@ inline std::vector<uint8_t> build_client_response(const std::vector<uint8_t> &d3
 // An empty list is valid: the client shows the character screen with no heroes.
 inline std::vector<uint8_t> empty_hero_digest_list() {
     ProtoWriter w; // no digest_list entries
+    return w.take();
+}
+
+// D3.GameMessage.InitialLoginDataQueuedResponse (both fields are required).
+inline std::vector<uint8_t> initial_login_queued_response(uint32_t service_id) {
+    ProtoWriter w;
+    w.varint_field(1, service_id);
+    w.varint_field(2, 1800); // timeout_tick_interval
     return w.take();
 }
 
@@ -454,7 +466,8 @@ inline std::vector<uint8_t> default_account_digest() {
 // InitialLoginData { game_account_settings(1); hero_digests(2); account_digest(3); ... }
 // We send an empty hero list (new account -> empty character screen).
 inline std::vector<uint8_t> build_initial_login_notification(const EntityId &account_id,
-                                                             const EntityId &game_account_id) {
+                                                             const EntityId &game_account_id,
+                                                             uint32_t service_id) {
     // InitialLoginData has seven REQUIRED fields (proto2); if any is missing the
     // client's parser rejects the whole message and silently stays on the dialog.
     // Empty sub-messages satisfy the ones whose own fields are all optional/repeated.
@@ -467,16 +480,15 @@ inline std::vector<uint8_t> build_initial_login_notification(const EntityId &acc
     login_data.bytes_field(6, std::vector<uint8_t>{});     // seen_tutorials (empty)
     login_data.string_field(7, "Default");                 // matchmaking_pool
 
-    // InitialLoginDataResponse { error_code=0, service_id=0, login_data=... }
-    // BnetRID::OnInitialLoginData only applies the data when the response's service_id
-    // equals the client's expected service_id. The 2.8 client never sends a
-    // ProcessClientRequest to negotiate one, so its expected value is the default 0.
+    // BnetRID::OnInitialLoginData applies the data only when service_id matches
+    // the preceding InitialLoginDataQueuedResponse.
     ProtoWriter resp;
     resp.varint_field(1, 0);
-    resp.varint_field(2, 0);
+    resp.varint_field(2, service_id);
     resp.message_field(3, login_data.take());
     auto resp_bytes = resp.take();
 
+    // NotificationListener uses the older Variant wire layout.
     // Attribute { name="...MessageId", value=Variant{ int_value(3)=1 } }
     ProtoWriter v_id;
     v_id.varint_field(3, 1);
