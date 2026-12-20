@@ -2,6 +2,7 @@
 #include <vector>
 
 #include "full_messages.hpp"
+#include "full_utf8.hpp"
 #include "X/Common/Networking/GameMessage.h"
 #include "X/Sigma/TypeDescriptor/TypeDescriptor.h"
 
@@ -21,7 +22,7 @@ const XTypeDescriptor* console_type(int number) {
 
 bool write_messages(const char* path) {
     std::FILE* out = nullptr;
-    if (fopen_s(&out, path, "wb") || !out) return false;
+    if (!(out = open_utf8(path, "wb"))) return false;
     std::vector<const XTypeDescriptor*> types;
     auto number = [&](const XTypeDescriptor* type) {
         for (size_t i = 0; i < types.size(); ++i)

@@ -1,4 +1,5 @@
 #include "lock.hpp"
+#include "play/bugreport.hpp"
 #include "storage/storage.hpp"
 #include "definitions/registry.hpp"
 #include "world.hpp"
@@ -6,6 +7,7 @@
 #include <ctime>
 #include <csignal>
 #include <fstream>
+#include <atomic>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -62,6 +64,8 @@ struct Output {
     bool validate = false;
     std::string command = "unknown";
     std::string backup;  // The backup that backup made or restore used.
+    std::string service; // The program a play failure belongs to.
+    std::string bug_report; // The file name that bugreport wrote.
 
     int report(const char* code, int result, const char* state = "unknown",
                const SimulationResult* run = nullptr) const {
@@ -85,8 +89,10 @@ struct Output {
                           << R"(,"references":)" << definition->references.size()
                           << R"(,"unresolved":)" << definition->unresolved.size();
             if (command == "doctor")
-                std::cout << R"(,"nativeData":true,"capabilities":{"synthetic":true,"retail":false,"nsd3recomp":false,"saves":true})";
+                std::cout << R"(,"nativeData":true,"capabilities":{"synthetic":true,"retail":false,"nsd3recomp":false,"saves":true,"play":true})";
             if (!backup.empty()) std::cout << R"(,"backup":")" << backup << '"';
+            if (!service.empty()) std::cout << R"(,"service":")" << service << '"';
+            if (!bug_report.empty()) std::cout << R"(,"report":")" << bug_report << '"';
             if (run)
                 std::cout << ",\"ticks\":" << run->ticks << ",\"players\":" << run->players
                           << ",\"moves\":" << run->moves << ",\"rejected\":" << run->rejected
@@ -103,6 +109,8 @@ struct Output {
                           << " parsed=" << coverage.parsed << " usable=" << coverage.usable
                           << " invalid=" << coverage.invalid;
             if (!backup.empty()) std::cout << " backup=" << backup;
+            if (!service.empty()) std::cout << " service=" << service;
+            if (!bug_report.empty()) std::cout << " report=" << bug_report;
             if (definition)
                 std::cout << " definition=" << definition->type() << " rows=" << definition->rows()
                           << " unresolved=" << definition->unresolved.size();
@@ -113,6 +121,25 @@ struct Output {
             std::cout << std::endl;
         }
         return result;
+    }
+
+    // A progress line from play. The terminal line is still report().
+    void event(const std::string& fields, const std::string& text) const {
+        if (json)
+            std::cout << "{\"schema\":1,\"version\":\"" D3_VERSION "\",\"command\":\"" << command << "\","
+                      << fields << ",\"text\":\"" << escape(text) << "\"}" << std::endl;
+        else
+            std::cout << command << ": " << text << std::endl;
+    }
+
+    static std::string escape(const std::string& text) {
+        std::string out;
+        for (char c : text) {
+            if (c == '"' || c == '\\') out += '\\';
+            if (static_cast<unsigned char>(c) < 0x20) continue;
+            out += c;
+        }
+        return out;
     }
 };
 
@@ -270,7 +297,70 @@ int saves(Output& out, const fs::path& root, const std::string& wanted) {
     return out.report("restored", 0);
 }
 
-int manage(Output& out, const fs::path& root, bool synthetic, const std::string& backup) {
+// What the running instance does, from its heartbeat: "synthetic" or "playing".
+std::string running_state(const fs::path& pulse) {
+    std::ifstream in(pulse);
+    std::string state;
+    std::getline(in, state);
+    return state == "playing" ? state : "synthetic";
+}
+
+// Starts every program, then the client, and stops them all when the client
+// closes or stop is asked. A thread keeps the heartbeat fresh meanwhile.
+int play(Output& out, const fs::path& root, const fs::path& pulse, const fs::path& stop,
+         const sanctuary::play::Options& options) {
+    std::atomic<bool> done{false};
+    std::thread heartbeat([&] {
+        while (!done) {
+            std::error_code ignored;
+            fs::last_write_time(pulse, fs::file_time_type::clock::now(), ignored);
+            std::this_thread::sleep_for(250ms);
+        }
+    });
+    sanctuary::play::Result result{"stopped", 0, {}};
+    try {
+        result = sanctuary::play::run(
+            options, [&](const std::string& fields, const std::string& text) { out.event(fields, text); },
+            [&] { return interrupted || fs::exists(stop); });
+    } catch (...) {
+        done = true;
+        heartbeat.join();
+        throw;
+    }
+    done = true;
+    heartbeat.join();
+    clear_request(stop);
+    out.service = result.service;
+    return out.report(result.code, result.exit, "stopped");
+}
+
+int bug_report(Output& out, const fs::path& root) {
+    std::string about = "d3sanctuary " D3_VERSION "\n";
+#ifdef _WIN32
+    about += "platform: windows\n";
+#elif defined(__APPLE__)
+    about += "platform: macos\n";
+#else
+    about += "platform: linux\n";
+#endif
+    try {
+        const auto config = sanctuary::play::read_config(root);
+        if (fs::is_regular_file(config.client)) {
+            const auto* build = sanctuary::play::find_client_build(sanctuary::play::sha256_file(config.client));
+            about += std::string("client: ") + (build ? build->version : "unsupported") + "\n";
+        } else {
+            about += "client: missing\n";
+        }
+    } catch (const sanctuary::play::Failure& failure) {
+        about += std::string("play: ") + failure.what() + "\n";
+    }
+    about += std::string("saves: ") + (sanctuary::storage::has_saves(root) ? "yes" : "no") + "\n";
+    out.bug_report = sanctuary::play::write_bug_report(root, about);
+    return out.report("report_written", 0);
+}
+
+int manage(Output& out, const fs::path& root, bool synthetic, const std::string& backup,
+           const sanctuary::play::Options& options) {
     const auto& command = out.command;
     const auto marker = root / "management-v1";
     const auto instance = root / "instance.lock";
@@ -285,6 +375,8 @@ int manage(Output& out, const fs::path& root, bool synthetic, const std::string&
         return out.report("setup_required", 3, "unconfigured");
     if (command == "backup" || command == "restore")
         return saves(out, root, backup);
+    if (command == "bugreport")
+        return bug_report(out, root);
     if (command == "start" && !synthetic)
         return out.report("runtime_unavailable", 3);
 
@@ -296,24 +388,36 @@ int manage(Output& out, const fs::path& root, bool synthetic, const std::string&
         if (!control.owned()) return out.report("busy", 4);
         process.emplace(instance);
         if (!process->owned()) {
-            if (command == "start")
-                return out.report("already_running", 4, "synthetic");
+            const auto state = running_state(pulse);
+            if (command == "start" || command == "play")
+                return out.report("already_running", 4, state.c_str());
             if (command == "stop") {
                 touch(stop);
-                for (int i = 0; i < 100; ++i) {
+                // play stops the client, waits for its save, then each program.
+                const int tries = state == "playing" ? 2400 : 100;
+                for (int i = 0; i < tries; ++i) {
                     std::this_thread::sleep_for(25ms);
                     if (InstanceLock(instance).owned())
                         return out.report("stopped", 0, "stopped");
                 }
-                return out.report("stop_timeout", 4, "synthetic");
+                return out.report("stop_timeout", 4, state.c_str());
             }
             using Clock = fs::file_time_type::clock;
             if (!fs::is_regular_file(pulse) || Clock::now() - fs::last_write_time(pulse) > 3s)
-                return out.report("heartbeat_stale", 4, "synthetic");
-            return out.report("running", 0, "synthetic");
+                return out.report("heartbeat_stale", 4, state.c_str());
+            return out.report("running", 0, state.c_str());
         }
-        if (command != "start")
+        if (command == "play") {
+            clear_request(stop);
+            std::ofstream(pulse, std::ios::trunc) << "playing\n";
+            std::signal(SIGINT, request_stop);
+            std::signal(SIGTERM, request_stop);
+        }
+        if (command != "start" && command != "play")
             return out.report("stopped", 0, "stopped");
+    }
+    if (command == "play") return play(out, root, pulse, stop, options);
+    {
 
         try {
             provider.emplace(root);
@@ -322,7 +426,7 @@ int manage(Output& out, const fs::path& root, bool synthetic, const std::string&
             return out.report("data_setup_failed", 5);
         }
         clear_request(stop);
-        touch(pulse);
+        std::ofstream(pulse, std::ios::trunc) << "synthetic\n";
         fs::last_write_time(pulse, fs::file_time_type::clock::now());
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
@@ -350,6 +454,8 @@ int main(int argc, char** argv) {
         bool synthetic = false;
         bool walk = false;
         bool invalid = false;
+        sanctuary::play::Options options;
+        bool play_flags = false;
         for (int i = 1; i < argc; ++i) {
             const fs::path arg(argv[i]);
             if (arg == "--json" && !out.json) out.json = true;
@@ -360,6 +466,18 @@ int main(int argc, char** argv) {
                 if (key.empty() || key.size() > 512 || key.find('/') == std::string::npos) invalid = true;
             }
             else if (arg == "--walk" && !walk) walk = true;
+            else if (arg == "--no-client" && options.client) options.client = false, play_flags = true;
+            else if (arg == "--any-client" && !options.any_client) options.any_client = true, play_flags = true;
+            else if (arg == "--port-base" && !options.port_base && i + 1 < argc) {
+                const auto value = fs::path(argv[++i]).u8string();
+                play_flags = true;
+                if (value.empty() || value.size() > 5 ||
+                    value.find_first_not_of("0123456789") != std::string::npos)
+                    invalid = true;
+                else
+                    options.port_base = std::stoi(std::string(value.begin(), value.end()));
+                if (options.port_base < 1024 || options.port_base > 65530) invalid = true;
+            }
             else if (arg == "--backup" && backup.empty() && i + 1 < argc) {
                 backup = fs::path(argv[++i]).u8string();
                 // A folder name below backups, never a path.
@@ -373,13 +491,16 @@ int main(int argc, char** argv) {
                 root = argv[++i];
             else if (out.command == "unknown" &&
                      (arg == "data" || arg == "simulate" || arg == "doctor" || arg == "setup" || arg == "start" ||
-                      arg == "status" || arg == "stop" || arg == "backup" || arg == "restore"))
+                      arg == "status" || arg == "stop" || arg == "backup" || arg == "restore" || arg == "play" || arg == "bugreport"))
                 out.command = arg.string();
             else invalid = true;
         }
         if ((!key.empty() || out.validate) && out.command != "data") invalid = true;
         if (!key.empty() && out.validate) invalid = true;
         if ((out.command == "restore") != !backup.empty()) invalid = true;
+        if (play_flags && out.command != "play") invalid = true;
+        // Other ports only make sense without the client, which always uses 1119.
+        if (options.port_base && options.client) invalid = true;
         if (out.command == "simulate" && !invalid && !synthetic && root.empty())
             return walk ? simulate_walk(out) : simulate(out);
         if (invalid || walk || root.empty() || out.command == "unknown" || out.command == "simulate" ||
@@ -389,11 +510,15 @@ int main(int argc, char** argv) {
                              "       d3sanctuary simulate [--walk] [--json]\n"
                              "       d3sanctuary doctor|setup|start|status|stop|backup "
                              "--data-dir DIR [--json] [--synthetic (start only)]\n"
-                             "       d3sanctuary restore --data-dir DIR --backup NAME [--json]\n";
+                             "       d3sanctuary restore --data-dir DIR --backup NAME [--json]\n"
+                             "       d3sanctuary play --data-dir DIR [--json] [--no-client [--port-base N]] "
+                             "[--any-client]\n"
+                             "       d3sanctuary bugreport --data-dir DIR [--json]\n";
             return out.report("invalid_arguments", 2);
         }
         if (out.command == "data") return inspect_data(out, root, key);
-        return manage(out, root, synthetic, backup);
+        options.root = root;
+        return manage(out, root, synthetic, backup, options);
     } catch (const std::exception&) {
         if (out.command == "data") return out.report("invalid_provider", 5);
         if (out.command == "simulate") return out.report("simulation_failed", 6);

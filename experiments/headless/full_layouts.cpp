@@ -8,6 +8,7 @@
 #include "X/Common/SNO/SNOGroups.h"
 #include "X/Sigma/TypeDescriptor/TypeDescriptor.h"
 #include "full_layouts.hpp"
+#include "full_utf8.hpp"
 
 const XTypeDescriptor* SNOMLGetTypeFromSNOGroup(SNOGroup group);
 int32 SNOGroupGetGroups(SNOGroup* groups);
@@ -47,7 +48,7 @@ int number(const XTypeDescriptor* type) {
 
 bool write_layouts(const char* path) {
     std::FILE* out = nullptr;
-    if (fopen_s(&out, path, "wb") || !out) return false;
+    if (!(out = open_utf8(path, "wb"))) return false;
     SNOGroup groups[128];
     const int32 count = SNOGroupGetGroups(groups);
     for (int32 i = 0; i < count; ++i) {
@@ -85,7 +86,7 @@ bool write_layouts(const char* path) {
 // go to the given folder. Use a folder below build, which git ignores.
 int export_definitions(const char* list, const char* folder) {
     std::FILE* in = nullptr;
-    if (fopen_s(&in, list, "rb") || !in) return -1;
+    if (!(in = open_utf8(list, "rb"))) return -1;
     int written = 0, group = 0, id = 0;
     std::vector<unsigned char> data;
     while (fscanf_s(in, "%d %d", &group, &id) == 2) {
@@ -97,7 +98,7 @@ int export_definitions(const char* list, const char* folder) {
         char path[1024];
         std::snprintf(path, sizeof path, "%s\\%d_%d.bin", folder, group, id);
         std::FILE* out = nullptr;
-        if (fopen_s(&out, path, "wb") || !out) break;
+        if (!(out = open_utf8(path, "wb"))) break;
         std::fwrite(data.data(), 1, data.size(), out);
         std::fclose(out);
         ++written;

@@ -192,6 +192,8 @@ The size of `RareItemNameMessage` and one colour field in `DebugDrawPrimMessage`
 
 On 2026-12-20 the guarded Windows 2.8.0.99920 client entered a game run by the Switch 2.7.7 server code and data. A level 1 hero loaded on the Act I road, walked to the New Tristram gate and gained experience while the guards fought there. Conversation lines played. The server stayed up after the client left.
 
+Build the [full server](HYBRID.md#full-link-and-first-boot), the [login server](../bgs/README.md) and the guarded launcher, write `play.json` and run `d3sanctuary play --data-dir DIR`. It does everything below in order and stops it all when the client closes ([play](PLAY.md)). By hand:
+
 1. Build the [full server](HYBRID.md#full-link-and-first-boot).
 2. Write both message tables below `build`: run the server once with `D3_WRITE_MESSAGES`, and run `tools/pc_messages.py`.
 3. Start the server with `D3_SERVE_PORT=6666` and `D3_DATA_DIR` set to the same absolute folder as the login server's `D3_DATA_DIR`. The saves are kept there ([databases](DATABASES.md)).

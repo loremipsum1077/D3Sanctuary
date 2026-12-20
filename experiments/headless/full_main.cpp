@@ -28,6 +28,7 @@
 #include "full_link.hpp"
 #include "full_messages.hpp"
 #include "full_stubs.hpp"
+#include "full_utf8.hpp"
 
 void CmdLineParse(LPCSTR commandLine);
 void InitializeFilesNX64(const char* mount, bool readOnly);
@@ -47,14 +48,8 @@ extern Blizzard::Lock::RMutex sgtServerIdleMutex;
 SGameID SGameInitializeGame(GameParams& params, const OnlineService::PlayerResolveData* player);
 
 namespace {
-std::string environment(const char* name) {
-    char* value = nullptr;
-    size_t length = 0;
-    if (_dupenv_s(&value, &length, name) || !value) return {};
-    std::string copy(value);
-    std::free(value);
-    return copy;
-}
+// UTF-8, so data folders with non-ASCII names work.
+std::string environment(const char* name) { return environment_utf8(name); }
 
 bool fail(const char* reason) {
     std::fprintf(stderr, "boot: stopped stage=%s reason=%s missing_files=%zu\n", current_stage(), reason,

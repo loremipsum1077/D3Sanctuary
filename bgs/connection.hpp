@@ -34,10 +34,16 @@ public:
     // except for a controlled local capture.
     bool dump_bodies = false;
 
-    // The web-auth login URL pushed to the client after Logon. It points at a page
-    // we serve on loopback; the client opens it to complete its credential step.
-    // The server may override it (e.g. from an environment variable) before use.
-    std::string web_auth_url = "http://127.0.0.1:40100/battlenet/login";
+    // The local web page (bgs/loopback_auth.py) that serves the login form and the
+    // client's resources, and the gateway port that Start Game hands to the client.
+    // The server may change both before use.
+    uint16_t web_port = 40100;
+    uint16_t game_port = 6665;
+    // The web-auth login URL pushed to the client after Logon. The client opens it
+    // to complete its credential step.
+    std::string web_url(const char* path) const {
+        return "http://127.0.0.1:" + std::to_string(web_port) + path;
+    }
 
     // True once the peer should be disconnected (bad handshake or a close frame).
     bool closed() const { return closed_; }
@@ -247,6 +253,7 @@ private:
     // is checked; the form accepts any throwaway value.
     std::vector<uint8_t> handle_logon(const Message &msg) {
         auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        const auto web_auth_url = web_url("/battlenet/login");
         log("AuthenticationService.Logon -> NoData + OnExternalChallenge(" + web_auth_url + ")");
         ChallengeExternalRequest ch;
         ch.payload_type = "web_auth_url";
@@ -409,8 +416,7 @@ private:
         handle.fixed32_field(1, 1);
         handle.fixed32_field(2, usage);
         handle.bytes_field(3, std::vector<uint8_t>(hash, hash + 32));
-        handle.string_field(4, rich ? "http://127.0.0.1:40100/resource/rich-presence"
-                                    : "http://127.0.0.1:40100/resource/empty-wordfilters");
+        handle.string_field(4, web_url(rich ? "/resource/rich-presence" : "/resource/empty-wordfilters"));
         log("ResourcesService.GetContentHandle -> local synthetic resource");
         return ws::encode(ws::Binary, build_response(msg.header, handle.take(), 0));
     }
@@ -598,7 +604,7 @@ private:
 
         ProtoWriter address;
         address.string_field(1, "127.0.0.1");
-        address.varint_field(2, kGameServerPort);
+        address.varint_field(2, game_port);
         ProtoWriter connect;
         connect.message_field(1, address.take());
         connect.message_field(2, attribute("SGameId", 2, 1));
@@ -685,7 +691,6 @@ private:
     }
 
     static constexpr uint64_t kPartyChannelObject = 1;
-    static constexpr uint32_t kGameServerPort = 6665;
     uint64_t channel_listener_ = 0;
     std::map<std::vector<uint8_t>, std::map<std::string, std::vector<uint8_t>>> presence_;
     std::map<uint64_t, std::vector<uint8_t>> presence_listeners_;

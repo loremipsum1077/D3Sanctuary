@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 EXE = sys.argv.pop(1)
+FAKE = sys.argv.pop(1)
 
 
 class Management(unittest.TestCase):
@@ -26,7 +27,7 @@ class Management(unittest.TestCase):
         if command == "doctor":
             self.assertIs(event["nativeData"], True)
             self.assertEqual(event["capabilities"], {
-                "synthetic": True, "retail": False, "nsd3recomp": False, "saves": True})
+                "synthetic": True, "retail": False, "nsd3recomp": False, "saves": True, "play": True})
         return event["state"]
 
     def call(self, command, code, rc=0, *args):
@@ -35,7 +36,10 @@ class Management(unittest.TestCase):
             capture_output=True, text=True, timeout=6)
         self.assertEqual(result.returncode, rc, result.stdout)
         self.assertEqual(result.stderr, "")
-        return self.check(result.stdout, command, code, rc)
+        lines = result.stdout.splitlines()
+        if command != "play":
+            self.assertEqual(len(lines), 1, result.stdout)
+        return self.check(lines[-1], command, code, rc)
 
     def configure(self, **sources):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -485,6 +489,168 @@ class Management(unittest.TestCase):
         self.start()
         self.call("status", "running")
         self.call("stop", "stopped")
+
+    # play: stand-ins for every program, so no game files are needed.
+    LISTENER = (
+        "import socket, sys\n"
+        "args = sys.argv[1:]\n"
+        "if sys.argv[0].endswith('pc_messages.py'):\n"
+        "    open(args[1], 'w').write('fake\\n'); sys.exit(0)\n"
+        "port = int(args[args.index('--listen' if '--listen' in args else '--port') + 1])\n"
+        "s = socket.socket()\n"
+        "if sys.platform != 'win32': s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+        "s.bind(('127.0.0.1', port)); s.listen(8)\n"
+        "while True: s.accept()[0].close()\n")
+
+    def play_setup(self, **overrides):
+        self.call("setup", "configured")
+        checkout = self.root / "checkout"
+        for script in ("bgs/loopback_auth.py", "bgs/tls_front.py", "tools/pc_gateway.py", "tools/pc_messages.py"):
+            (checkout / script).parent.mkdir(parents=True, exist_ok=True)
+            (checkout / script).write_text(self.LISTENER, encoding="utf-8")
+        decomp = self.root / "decomp"
+        attributes = decomp / "src/X/Common/Attributes/FastAttributeDefs.inc"
+        attributes.parent.mkdir(parents=True)
+        attributes.write_text("// fixture\n")
+        (self.root / "switch").mkdir()
+        client = self.root / "pc" / "x64" / "Diablo III64.exe"
+        client.parent.mkdir(parents=True)
+        client.write_bytes(b"not the game")
+        config = {"Schema": 1, "Checkout": str(checkout), "Client": str(client),
+                  "GameData": str(self.root / "switch"), "Decomp": str(decomp), "Python": sys.executable,
+                  "LoginServer": FAKE, "GameServer": FAKE, "Launcher": FAKE}
+        config.update(overrides)
+        (self.root / "play.json").write_text(json.dumps(config), encoding="utf-8")
+
+    def free_base(self):
+        import random
+        import socket
+        for _ in range(50):
+            base = random.randrange(20000, 60000)
+            try:
+                for port in range(base, base + 5):
+                    with socket.socket() as s:
+                        s.bind(("127.0.0.1", port))
+                return base
+            except OSError:
+                continue
+        self.skipTest("no free ports")
+
+    def play(self, *args, env=None):
+        import os
+        process = subprocess.Popen(
+            [EXE, "play", "--json", "--data-dir", self.root, *args], stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, env=dict(os.environ, **(env or {})))
+
+        def cleanup():
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+        self.addCleanup(cleanup)
+        return process
+
+    def lines(self, process, until=None):
+        events = []
+        for line in process.stdout:
+            self.assertNotIn("Portal", line)
+            event = json.loads(line)
+            self.assertEqual(event["schema"], 1)
+            self.assertEqual(event["command"], "play")
+            events.append(event)
+            if until and event.get("event") == until:
+                break
+        return events
+
+    def test_play_setup_errors(self):
+        self.call("setup", "configured")
+        self.call("play", "play_unconfigured", 3)
+        (self.root / "play.json").write_text("{", encoding="utf-8")
+        self.call("play", "play_config_invalid", 3)
+        (self.root / "play.json").write_text(json.dumps({"Schema": 1, "Checkout": "relative"}), encoding="utf-8")
+        self.call("play", "play_config_invalid", 3)
+        self.call("play", "invalid_arguments", 2, "--port-base", "30000")
+        self.call("play", "invalid_arguments", 2, "--no-client", "--port-base", "80")
+        self.call("start", "invalid_arguments", 2, "--no-client")
+        self.play_setup(GameServer=str(self.root / "missing.exe"))
+        self.call("play", "program_missing", 3)
+        self.assertEqual(self.event["service"], "game")
+
+    def test_play_unknown_client(self):
+        self.play_setup()
+        process = self.play("--no-client", "--port-base", str(self.free_base()))
+        events = self.lines(process)
+        self.assertEqual(process.wait(timeout=10), 3)
+        self.assertEqual(events[-1]["code"], "client_unsupported")
+        self.assertEqual(events[-1]["service"], "client")
+        self.assertIn("2.8.0.99920", next(e["text"] for e in events if e.get("event") == "warning"))
+
+    def test_play_servers(self):
+        self.play_setup()
+        base = self.free_base()
+        process = self.play("--no-client", "--any-client", "--port-base", str(base))
+        events = self.lines(process, until="ready")
+        self.assertEqual([e["id"] for e in events if e.get("event") == "step"],
+                         ["check", "client-build", "tables", "web", "login", "tls", "game", "gateway"])
+        self.assertEqual(events[-1]["ports"], {"tls": base, "login": base + 1, "web": base + 2,
+                                               "gateway": base + 3, "game": base + 4})
+        self.assertEqual(self.call("status", "running"), "playing")
+        self.call("play", "already_running", 4)
+        self.call("stop", "stopped")
+        events = self.lines(process)
+        self.assertEqual(process.wait(timeout=10), 0)
+        self.assertEqual(events[-1]["code"], "stopped")
+        runs = list((self.root / "logs").iterdir())
+        self.assertEqual(len(runs), 1)
+        self.assertTrue((runs[0] / "game.log").is_file())
+
+        # The tables are kept for the next run.
+        process = self.play("--no-client", "--any-client", "--port-base", str(base))
+        events = self.lines(process, until="ready")
+        self.assertNotIn("tables", [e["id"] for e in events if e.get("event") == "step"])
+        self.call("stop", "stopped")
+        self.lines(process)
+        self.assertEqual(process.wait(timeout=10), 0)
+
+        # A report holds the logs without the data folder's path.
+        self.call("bugreport", "report_written")
+        import zipfile
+        with zipfile.ZipFile(self.root / "bugreports" / self.event["report"]) as report:
+            names = report.namelist()
+            self.assertIn("about.txt", names)
+            self.assertIn("play.txt", names)
+            self.assertTrue(any(name.endswith("/game.log") for name in names))
+            config = report.read("play.txt").decode()
+            self.assertNotIn("Portal", config)
+            self.assertIn("Checkout: <data>/checkout", config.replace("\\", "/"))
+
+    def test_play_service_failure(self):
+        self.play_setup()
+        base = self.free_base()
+        process = self.play("--no-client", "--any-client", "--port-base", str(base),
+                            env={"FAKE_FAIL_PORT": str(base + 4)})
+        events = self.lines(process)
+        self.assertEqual(process.wait(timeout=20), 6)
+        self.assertEqual(events[-1]["code"], "service_failed")
+        self.assertEqual(events[-1]["service"], "game")
+        self.call("status", "stopped")
+
+    def test_play_client(self):
+        import socket
+        for port in (1119, 11190, 40100, 6665, 6666):
+            with socket.socket() as s:
+                try:
+                    s.bind(("127.0.0.1", port))
+                except OSError:
+                    self.skipTest("default ports in use")
+        self.play_setup()
+        process = self.play("--any-client")
+        events = self.lines(process)
+        self.assertEqual(process.wait(timeout=30), 0)
+        ready = next(e for e in events if e.get("event") == "ready")
+        self.assertGreater(ready["clientPid"], 0)
+        self.assertIn("client_exited", [e.get("event") for e in events])
+        self.assertEqual(events[-1]["code"], "stopped")
 
 
 if __name__ == "__main__":
