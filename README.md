@@ -1,20 +1,58 @@
+> [!CAUTION]
+> Diablo is a registered trademark and Diablo III is the intellectual property of Blizzard Entertainment. D3Sanctuary and its associated repositories are NOT affiliated with or endorsed by Blizzard Entertainment, Nintendo or Sony Interactive Entertainment, and we claim no rights to the game.
+>
+> **You must own every version of Diablo III that this project works with:** the Windows PC game from Battle.net, and the Nintendo Switch and PlayStation 4 releases whose data it reads. All game data comes from your own copies and is never distributed as part of D3Sanctuary.
+> If you enjoy using this server, we highly recommend **buying the game on each platform you play it on**, so that the people who made it still receive the revenue they deserve.
+
+> [!IMPORTANT]
+> D3Sanctuary does not in any case sponsor nor support public servers. If you use this project to run a public server and not for testing and learning, it is your own personal choice.
+>
+> This project is for fun and education only. It is intended for **local gameplay** with no internet, on your own computer, much like playing the game offline on a console. It never connects to Battle.net or any other live service.
+
 # D3Sanctuary
 
-A planned standalone Diablo III game server targeting the Windows retail PC client first. The first playable milestone is one player entering a private world, moving, and leaving cleanly on loopback.
+D3Sanctuary is a local Diablo III game server for the Windows retail PC client (2.8.0.99920). It runs the game logic recovered from the Nintendo Switch 2.7.7 release ([NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp)) with the data from your own console copy, and lets the PC client log in, create heroes and play on loopback, like the console's offline mode.
 
-**Status**  The [server dependency map](docs/SERVER-DEPENDENCIES.md) guides the first independent C++ simulation. The Windows Release build has run a synthetic world for 120 ticks. [Retail compatibility](docs/PC-COMPATIBILITY.md) is a primary development goal. No retail build has been verified to connect.
+## How to play?
 
-Run the deterministic simulation after following the [build and install steps](docs/MANAGEMENT.md).
+**We highly recommend the use of [D3TownPortal](https://github.com/loremipsum1077/D3TownPortal) to set up the server.** TownPortal installs the native server, finds your PC and console games, configures data sources and packs, and keeps workspaces and backups. A one-click **Play** button is still being built.
+
+Until then, the PC client is started by hand with the steps in [Playing with the PC client](docs/PC-COMPATIBILITY.md#playing-with-the-pc-client). You need:
+
+- your own Windows PC installation of Diablo III 2.8.0.99920 from Battle.net,
+- your own Nintendo Switch 2.7.7 copy, prepared for [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp), for the game logic and data,
+- the [local login services](bgs/README.md) and the guarded launcher in `tools/d3-local-launch`, which keeps the client on loopback.
+
+## What works
+
+The server is early, but the start of the campaign is playable with the PC client. Checked so far:
+
+- **Characters:** local login, hero creation, the hero list, and saved level, skills, quest steps, gold and items between games and restarts.
+- **World:** the Act I road, New Tristram and the Slaughtered Calf Inn, with conversations and quest steps through Leah and Captain Rumford.
+- **Combat and loot:** fighting with the hero's own skills, experience and levelling, monster kills, gold and magic item drops, picking up and equipping items.
+- **NPCs:** buying and selling with vendors, and the healer.
+
+Not tested yet: crafting, the stash, areas past the Old Tristram Road, and more than one player. Known gaps are listed in [PC compatibility](docs/PC-COMPATIBILITY.md#playing-with-the-pc-client).
+
+## Development
+
+The default build is an independent C++ server with a deterministic simulation that needs no game installation. Build and install it with the [management steps](docs/MANAGEMENT.md), then run:
 
 ```sh
 build/stage/bin/d3sanctuary simulate --json
 build/stage/bin/d3sanctuary simulate --walk --json
 ```
 
-The walk scenario drives a simulated player around a wall and checks five rejected inputs. The original scenario remains available without `--walk`. One test marker moves four times in an 8 × 8 scene with zero players. The command exits after checking the final position and cleanup. It needs no game installation, configuration or running service.
+The walk scenario drives a simulated player around a wall and checks five rejected inputs. TownPortal drives the same executable through the [management CLI](docs/MANAGEMENT.md#server-data), which reads the saved source folders and pack priority directly.
 
-**Local setup**  Use Express in D3TownPortal to install one native server executable. TownPortal saves optional source folders and pack priority. The [management CLI](docs/MANAGEMENT.md#server-data) reads those settings directly, validates definitions and runs the synthetic process. It needs no separate data executable or .NET runtime. The synthetic process opens no game endpoint.
+The playable server is the optional [full link](docs/HYBRID.md#full-link-and-first-boot), which compiles the recovered server code from a local NSDiablo3Decomp checkout. The [hybrid headless probe](docs/HYBRID.md) documents how that code was brought up piece by piece, and the [server dependency map](docs/SERVER-DEPENDENCIES.md) guides the independent simulation. The optional [PC protobuf target](docs/PC-COMPATIBILITY.md#private-pc-protobuf-generation) generates private C++ bindings from your local Windows install. No target requires NSD3Recomp.
 
-The optional [hybrid headless probe](docs/HYBRID.md) runs recovered scheduling, actor lookup, attribute storage and formulas, healing, resource regeneration, [two-actor combat](docs/HYBRID.md#synthetic-duel), encounter, timer, data array and network lifecycle code from a local NSDiablo3Decomp checkout. The default build remains independent. The separate [clang-cl survey](docs/HYBRID.md#compile-survey) compiles 132 unchanged server sources with desktop headers and three with temporary edits. A [desktop executable](docs/HYBRID.md#desktop-link-and-inventory) links nine complete server files and twelve Common and Sigma files. Two offline 120-tick sessions check binary fixture loading and caching, game balance scaling, salvage selection, actor collision, inherited AI broadcast tags and actor-owned timers. The [bulk link inventory](docs/HYBRID.md#bulk-link-inventory) measures the remaining dependencies with whole Common, Sigma and BlizzardCore objects. The optional [PC protobuf target](docs/PC-COMPATIBILITY.md#private-pc-protobuf-generation) generates private C++ bindings from the local Windows install. No target requires NSD3Recomp.
+Read the [implementation plan](docs/PLAN.md) and the [repository rules](AGENTS.md) before contributing. This repository contains no game files, game data or keys, and nothing generated from them.
 
-Read the [implementation plan](docs/PLAN.md) and [privacy rules](AGENTS.md). This repository contains no game files.
+## License
+
+Licensed under [GPL-2.0](LICENSE).
+
+The license covers only the code written in this repository. It grants nothing for Diablo III, its data, its assets or the recovered game code in other repositories, which stay the property of their owners.
+
+D3Sanctuary was built with the extensive use of LLMs. Pull requests are welcome.
