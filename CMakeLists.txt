@@ -11,6 +11,9 @@ add_executable(d3sanctuary src/main.cpp)
 target_compile_definitions(d3sanctuary PRIVATE D3_VERSION="${PROJECT_VERSION}")
 find_package(Threads REQUIRED)
 target_link_libraries(d3sanctuary PRIVATE simulation server_data sanctuary_storage Threads::Threads)
+if(WIN32)
+  target_link_libraries(d3sanctuary PRIVATE ws2_32)
+endif()
 install(TARGETS d3sanctuary RUNTIME DESTINATION bin)
 
 # Keep retail protocol types isolated from the console ABI and default build.
@@ -41,9 +44,15 @@ if(BUILD_TESTING)
   target_link_libraries(storage_tests PRIVATE sanctuary_storage)
   add_test(NAME storage COMMAND storage_tests)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_executable(fake_service tests/fake_service.cpp)
+  target_include_directories(fake_service PRIVATE src)
+  target_compile_features(fake_service PRIVATE cxx_std_17)
+  if(WIN32)
+    target_link_libraries(fake_service PRIVATE ws2_32)
+  endif()
   add_test(NAME management COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/management.py" $<TARGET_FILE:d3sanctuary>)
-  set_tests_properties(management PROPERTIES TIMEOUT 60)
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/management.py" $<TARGET_FILE:d3sanctuary> $<TARGET_FILE:fake_service>)
+  set_tests_properties(management PROPERTIES TIMEOUT 180)
   add_test(NAME sql_checks COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_sql.py" "${CMAKE_CURRENT_SOURCE_DIR}/sql")
   add_test(NAME metadata COMMAND "${Python3_EXECUTABLE}" -m unittest discover

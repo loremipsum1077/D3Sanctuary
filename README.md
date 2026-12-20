@@ -17,7 +17,7 @@ D3Sanctuary is a local Diablo III game server for the Windows retail PC client (
 
 **We highly recommend the use of [D3TownPortal](https://github.com/loremipsum1077/D3TownPortal) to set up the server.** TownPortal installs the native server, finds your PC and console games, configures data sources and packs, and keeps workspaces and backups. A one-click **Play** button is still being built.
 
-Until then, the PC client is started by hand with the steps in [Playing with the PC client](docs/PC-COMPATIBILITY.md#playing-with-the-pc-client). You need:
+Until then, build the programs and run `d3sanctuary play`, which starts the servers and the guarded client and stops them when the client closes ([play](docs/PLAY.md)). You need:
 
 - your own Windows PC installation of Diablo III 2.8.0.99920 from Battle.net,
 - your own Nintendo Switch 2.7.7 copy, prepared for [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp), for the game logic and data,

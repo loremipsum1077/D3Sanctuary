@@ -1,0 +1,44 @@
+// A stand-in for the programs `d3sanctuary play` starts, for tests only. It
+// listens on the port it is given, writes the message table when asked, or acts
+// as the guarded launcher.
+#include "play/process.hpp"
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#endif
+
+using namespace sanctuary::play;
+
+int main(int argc, char** argv) {
+    if (const char* file = std::getenv("D3_WRITE_MESSAGES")) {
+        std::ofstream(file) << "fake\n";
+        return 0;
+    }
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--exe") == 0) {
+            // The real launcher starts the client and leaves; this one is the client.
+            std::cout << "d3-local-launch: launched pid " << getpid() << std::endl;
+            return 0;
+        }
+    const char* serve = std::getenv("D3_SERVE_PORT");
+    const int port = std::atoi(serve ? serve : argc > 1 ? argv[1] : "0");
+    if (port <= 0) return 2;
+    if (const char* fail = std::getenv("FAKE_FAIL_PORT"); fail && std::atoi(fail) == port) {
+        std::this_thread::sleep_for(300ms);
+        return 1;
+    }
+    Network network;
+    const Socket s = socket(AF_INET, SOCK_STREAM, 0);
+    const auto address = loopback(static_cast<uint16_t>(port));
+    if (!valid(s) || bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0 || listen(s, 8) != 0)
+        return 3;
+    std::cout << "listening" << std::endl;
+    for (;;) {
+        const Socket client = accept(s, nullptr, nullptr);
+        if (valid(client)) close_socket(client);
+    }
+}

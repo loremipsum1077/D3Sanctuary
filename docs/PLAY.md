@@ -1,0 +1,98 @@
+# Playing with one command
+
+`d3sanctuary play` starts every program the PC client needs, waits until each one answers, starts the guarded client
+and stops everything when the client closes. It follows the way LocalExile's launcher starts its servers. TownPortal
+will drive it through the JSON events below.
+
+## Setup
+
+Build the programs from your own copies first ([PC compatibility](PC-COMPATIBILITY.md#playing-with-the-pc-client)):
+the login server (`bgs/`), the full-link game server (`experiments/headless/link_full.py`) and the guarded launcher
+(`tools/d3-local-launch`). Then write `play.json` in the data folder. Every path is absolute.
+
+```json
+{
+  "Schema": 1,
+  "Checkout": "C:/Games/D3Sanctuary",
+  "Client": "C:/Games/Diablo III/x64/Diablo III64.exe",
+  "GameData": "C:/Games/Switch/romfs",
+  "Decomp": "C:/Games/NSDiablo3Decomp"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| Checkout | This repository. The Python tools are run from here. |
+| Client | The unmodified `Diablo III64.exe`. Its folder (or the folder above `x64`) is passed to the gateway. |
+| GameData | The Switch game data folder that the game server reads. |
+| Decomp | The NSDiablo3Decomp checkout, for the attribute table the gateway reads. |
+| Python | Optional, default `python`. |
+| LoginServer, GameServer, Launcher | Optional. By default `bgs/build/Release/bgs_server.exe`, `build/desktop/full/d3_full_server.exe` and `build/local-launch/Release/d3-local-launch.exe` under Checkout. |
+
+The first run makes the message tables in `generated/` from your own game server and client, which takes a few
+minutes. They are made again when either program changes.
+
+## Running
+
+```sh
+d3sanctuary play --data-dir DIR [--json]
+d3sanctuary play --data-dir DIR --no-client [--port-base N]
+```
+
+The programs start in this order. Each must accept a connection on its port before the next starts.
+
+| Id | Program | Port | Port with `--port-base N` |
+|---|---|---|---|
+| web | `bgs/loopback_auth.py` (web login) | 40100 | N+2 |
+| login | `bgs_server` | 11190 | N+1 |
+| tls | `bgs/tls_front.py` | 1119 | N |
+| game | `d3_full_server` | 6666 | N+4 |
+| gateway | `tools/pc_gateway.py` | 6665 | N+3 |
+| client | `d3-local-launch`, then the client it starts | | |
+
+`--port-base` needs `--no-client`, because the client always connects to 1119. Every program runs hidden, with its
+output in `logs/<UTC time>/<id>.log`. The ten newest runs are kept. On Windows the programs and the client run in one
+job object, so they all end if `d3sanctuary` ends. When the client closes, play waits five seconds for the game server
+to save, then stops the programs in reverse order. `d3sanctuary stop` stops the client and the programs the same way.
+
+## Client builds
+
+Play checks the SHA-256 of `Diablo III64.exe` against the builds known to work and refuses any other with
+`client_unsupported`. Only hashes are kept in the source (`src/play/client_builds.hpp`).
+
+| Build | SHA-256 |
+|---|---|
+| 2.8.0.99920 (Windows) | See `client_builds.hpp`. |
+
+`--any-client` starts an unknown build anyway, with a warning.
+
+## Events
+
+With `--json`, play writes one JSON object per line while it works, then the terminal object of the
+[management contract](MANAGEMENT.md#launcher-contract). Events never contain paths.
+
+```json
+{"schema":1,"version":"0.1.0","command":"play","event":"step","id":"login","text":"Starting login"}
+{"schema":1,"version":"0.1.0","command":"play","event":"progress","id":"game","text":"Still starting"}
+{"schema":1,"version":"0.1.0","command":"play","event":"ready","ports":{"tls":1119,"login":11190,"web":40100,"gateway":6665,"game":6666},"clientPid":4242,"text":"Ready. The game is running."}
+{"schema":1,"version":"0.1.0","command":"play","event":"client_exited","text":"The game closed"}
+{"schema":1,"version":"0.1.0","command":"play","ok":true,"code":"stopped","state":"stopped","playable":false}
+```
+
+| Event | Meaning |
+|---|---|
+| step | A stage began: `check`, `client-build`, `tables`, then each program id. |
+| progress | Every ten seconds while a stage waits. |
+| info, warning | The client build that was found, or why it was refused. |
+| ready | Everything answers. `clientPid` is left out with `--no-client`. |
+| client_exited | The client closed. Play stops the programs next. |
+
+A failure ends with a terminal object that names the program in `service`, for example
+`{"code":"service_failed","service":"game",...}`. The log of that program tells why.
+
+## Bug reports
+
+`d3sanctuary bugreport --data-dir DIR` writes `bugreports/<UTC time>.zip` with the logs of the newest run, the play
+setup and the version, and returns its name in `report`. Before writing, it replaces the data folder, the home folder,
+user folders, the user and computer names and email addresses with placeholders. Read the zip before attaching it to
+an issue.

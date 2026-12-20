@@ -56,8 +56,14 @@ bool send_all(Socket s, const uint8_t *data, size_t n) {
     return true;
 }
 
-void serve(Socket client, bgs::HeroStore& heroes) {
+struct Ports {
+    unsigned short web = 40100, game = 6665;
+};
+
+void serve(Socket client, bgs::HeroStore& heroes, Ports ports) {
     bgs::Session session(&heroes);
+    session.web_port = ports.web;
+    session.game_port = ports.game;
     session.log = [](const std::string &m) { std::printf("[bgs] %s\n", m.c_str()); };
     // Opt-in body logging for a controlled local capture (set BGS_DUMP=1). Off
     // otherwise, since bodies can contain what a player typed.
@@ -76,8 +82,20 @@ void serve(Socket client, bgs::HeroStore& heroes) {
 
 int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    // bgs_server [port] [--web-port N] [--game-port N]
     unsigned short port = 1119;
-    if (argc > 1) port = static_cast<unsigned short>(std::atoi(argv[1]));
+    Ports ports;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        unsigned short* target = arg == "--web-port" ? &ports.web : arg == "--game-port" ? &ports.game : nullptr;
+        const char* value = target ? (i + 1 < argc ? argv[++i] : "") : argv[i];
+        const int number = std::atoi(value);
+        if (number < 1 || number > 65535 || (!target && i != 1)) {
+            std::fprintf(stderr, "usage: bgs_server [port] [--web-port N] [--game-port N]\n");
+            return 2;
+        }
+        *(target ? target : &port) = static_cast<unsigned short>(number);
+    }
     // Heroes are saved in D3_DATA_DIR (auth.db and characters.db). Without it
     // they live in memory and are gone when the server stops.
     const char* data_dir = std::getenv("D3_DATA_DIR");
@@ -139,8 +157,8 @@ int main(int argc, char **argv) {
         Socket client = accept(listener, nullptr, nullptr);
         if (client == kInvalid) continue;
         std::printf("[bgs] client connected\n");
-        std::thread([client, &heroes] {
-            serve(client, heroes);
+        std::thread([client, &heroes, ports] {
+            serve(client, heroes, ports);
             close_socket(client);
         }).detach();
     }

@@ -67,4 +67,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("127.0.0.1", 40100), Handler).serve_forever()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=40100, help="the login server's --web-port")
+    port = parser.parse_args().port
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"loopback_auth: http://127.0.0.1:{port}", flush=True)
+    server.serve_forever()
