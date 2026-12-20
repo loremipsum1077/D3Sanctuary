@@ -10,7 +10,7 @@ play testing, the foundation is being made solid, in the spirit of LocalExile. W
 | Project | Responsibility |
 |---|---|
 | NSDiablo3Decomp | The recovered Switch 2.7.7 code that the full-link game server compiles, and evidence about server behavior and data. Record findings in the [dependency map](SERVER-DEPENDENCIES.md). |
-| NSD3Recomp | Optional comparison only. Never copy its code here: it is GPL-3.0-or-later. |
+| NSD3Recomp | Same license (GPL-3.0-or-later). Its own source, such as its mods, may be brought over; its game-derived data may not. |
 | D3Sanctuary | The login server, the game server host, the PC gateway, the saves and the [management CLI](MANAGEMENT.md). |
 | D3TownPortal | The separate launcher. It drives Sanctuary only through the CLI. |
 
