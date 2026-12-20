@@ -312,7 +312,7 @@ Scenes sleep until a player is near. The world holds no actors before the join a
 
 1. **PC data.** This boot reads console 2.7.7 data, optionally with [PC 2.8.0 values on top](PC-COMPATIBILITY.md#console-data-with-pc-values). A PC installation alone lacks the server's part. Next compare actors, animations and collision meshes.
 2. **PC messages.** The [gateway](PC-COMPATIBILITY.md#playing-with-the-pc-client) translates them, and the PC client enters the world. Most messages have been seen only in the first area.
-3. **One hero store.** The login server and this server keep separate heroes. Progress is lost when this server stops.
+3. **More than one player.** The loopback server accepts one client at a time and starts a new game for each.
 4. **More than one player or game.** The party lookups describe one hero. `SGameManager::MAX_SGAMES` is 1 in this source, so plan for one process per game.
 
 ## Remaining dependencies

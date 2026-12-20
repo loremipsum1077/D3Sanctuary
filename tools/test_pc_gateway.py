@@ -22,8 +22,10 @@ def table(limit, players, second, ranges=()):
              "type\t6\tPlayerText\t1", header, number(0, players, 17), "field\t2\t1\t0\t0\t0\t1\t16\t0\t0", end,
              "type\t7\tNetAttributeKeyValue\t1", "field\t8\t0\t0\t0\t1048575\t17\t-1\t0\t0", number(0, 1485, 17), end,
              "type\t8\tDT_OPTIONAL\t0",
-             "type\t9\tAttributeSetValueMessage\t1", header, number(), "field\t7\t1\t0\t0\t0\t1\t-1\t0\t0", end]
-    parts += [f"message\t{n}\t{t}" for n, t in ((16, 4), (18, 4), (20, 5), (30, 6), (80, 9), (436, 6))]
+             "type\t9\tAttributeSetValueMessage\t1", header, number(), "field\t7\t1\t0\t0\t0\t1\t-1\t0\t0", end,
+             "type\t10\tGameAccountHandle\t1", number(), number(), end,
+             "type\t11\tNewPlayerMessage\t1", header, number(), number(), "field\t10\t1\t0\t0\t0\t1\t-1\t0\t0", end]
+    parts += [f"message\t{n}\t{t}" for n, t in ((16, 4), (18, 4), (20, 5), (30, 6), (46, 11), (80, 9), (436, 6))]
     return Table("\n".join(parts), Attributes(ATTRIBUTES, ranges))
 
 
@@ -68,6 +70,15 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.pc.decode(Reader(back[0][4:]))[1][1:3], [99, 7])
         self.assertEqual(self.console.decode(Reader(out[1][4:]))[0], 18)
         self.assertEqual(out[0], bytes(7) + b"\x01")
+
+    def test_own_player_gets_the_login_account(self):
+        self.session.from_client(frame(self.pc, 16, [[16], 5, 1, 0, 2, 7, 99])[4:])
+        for hero, account, shown in ((6, 800, 800), (5, 900, 1), (5, 900, 1)):
+            packet = frame(self.console, 46, [[46, 0], 0, hero, [account, 17459]])
+            sent, = self.session.from_server(packet[4:])
+            self.assertEqual(self.pc.decode(Reader(sent[4:]))[1], [[46], 0, hero, [shown, 17459]])
+        back, out = self.session.from_client(frame(self.pc, 46, [[46], 0, 5, [1, 17459]])[4:])
+        self.assertEqual(self.console.decode(Reader(out[0][4:]))[1][3], [900, 17459])
 
     def test_damaged_input(self):
         with self.assertRaises(FormatError):

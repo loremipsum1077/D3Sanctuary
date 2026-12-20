@@ -16,7 +16,8 @@ import threading
 HOST = "127.0.0.1"
 LIMIT = 1 << 20
 BOUNDED, VARIABLE_COUNT, FLOAT16 = 1 << 4, 1 << 3, 1 << 7
-JOIN_PC, JOIN_CONSOLE, VERSIONS, ESTABLISHED = 16, 18, 20, 41
+JOIN_PC, JOIN_CONSOLE, VERSIONS, ESTABLISHED, NEW_PLAYER = 16, 18, 20, 41, 46
+LOGIN_ACCOUNT = 1  # The only game account of the login server in bgs.
 # Console numbers of messages that only the console client handles, such as
 # saving on the device. The PC client ends the game when it gets one of them.
 CONSOLE_ONLY = {13, 15, 45, 364, 418, *range(436, 448), 456, 457, 545, 573}
@@ -280,6 +281,7 @@ class Translator:
     """Move a decoded message from one table to the other by matching fields."""
     def __init__(self, source, target):
         self.source, self.target, self.pairs = source, target, {}
+        self.accounts = {}  # Account numbers that differ between the two sides.
 
     def match(self, a, b):
         if (a, b) not in self.pairs:
@@ -296,6 +298,8 @@ class Translator:
     def move(self, a, f, b, g, value):
         name = self.target.name(b)
         children = self.target.fields(b)
+        if name == "GameAccountHandle":
+            return [self.accounts.get(value[0], value[0]), *value[1:]]
         if children:
             found, fields = self.match(a, b), self.source.fields(a)
             return [self.move(fields[found[i]][0], fields[found[i]], child[0], child, value[found[i]])
@@ -360,7 +364,7 @@ class Session:
             number, value, extra = found
             if number == JOIN_PC:
                 _, hero, game, _, locale, protocol, core = value
-                self.join = {"protocol": protocol, "core": core}
+                self.join = {"protocol": protocol, "core": core, "hero": hero}
                 self.log(f"join: hero={hero} game={game} locale={locale} protocol={protocol:#x} "
                          f"known_protocol={protocol == self.pc.hash}")
                 # The client closes the game unless both values match its own.
@@ -384,6 +388,11 @@ class Session:
             other = to_pc(number)
             if number in CONSOLE_ONLY or other not in self.pc.messages:
                 continue
+            if number == NEW_PLAYER and value[2] == self.join["hero"]:
+                # The server makes up an account number. The client shows the hero
+                # twice unless it gets the number from its login.
+                self.down.accounts[value[3][0]] = LOGIN_ACCOUNT
+                self.up.accounts[LOGIN_ACCOUNT] = value[3][0]
             try:
                 moved = self.down.message(number, other, value)
                 if number == ESTABLISHED:
