@@ -280,7 +280,7 @@ int main() {
         CHECK(challenge_url.find("/battlenet/login") != std::string::npos);
     }
 
-    // --- VerifyWebCredentials: ack + OnLogonComplete(success) + OnGameAccountSelected ---
+    // --- VerifyWebCredentials: ack + OnLogonComplete(success), nothing after ---
     {
         Session s;
         std::string upgrade =
@@ -312,14 +312,9 @@ int main() {
         CHECK(lc.header.method_id == 5);
         CHECK(lc.header.service_hash.value() == service_hash::kAuthClient);
 
-        // Frame 3: OnGameAccountSelected (method 14).
-        std::vector<uint8_t> rest2(rest.begin() + u2, rest.end());
-        ws::Frame f3; size_t u3 = 0;
-        CHECK(ws::decode(rest2, f3, u3));
-        Message ga = parse_message(f3.payload);
-        CHECK(ga.header.service_id == 0);
-        CHECK(ga.header.method_id == 14);
-        CHECK(ga.header.service_hash.value() == service_hash::kAuthClient);
+        // The 2.8 auth listener has no OnGameAccountSelected (method 14), so nothing
+        // follows OnLogonComplete here.
+        CHECK(rest.size() == u2);
     }
 
     // --- GameUtilities.ProcessClientRequest: hero-list request (D3 id 0) answered ---
@@ -416,6 +411,46 @@ int main() {
         Message am = parse_message(af.payload);
         CHECK(am.header.service_id == kResponseServiceId);
         CHECK(am.header.token == 2);
+    }
+
+    // --- after CreateSession, the first KeepAlive carries the InitialLoginData push ---
+    // CreateSession no longer pushes inline (the client is still wiring up its
+    // per-account subsystems then); the push waits for the first keepalive.
+    {
+        Session s;
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+
+        Header hs;
+        hs.service_id = 0; hs.method_id = 1; hs.token = 3;
+        hs.service_hash = service_hash::kSession;
+        auto sbody = hex("0a150a050d00000000120c0d000000001500000000180015"
+                         "34366e571d53556e6528d08c063209446961626c6f4949493a00");
+        auto sframe = client_frame(ws::Binary, build_message(hs, sbody));
+        auto sreply = s.feed(sframe.data(), sframe.size());
+        // CreateSession returns only the session response - no inline notification.
+        ws::Frame sf; size_t su = 0;
+        CHECK(ws::decode(sreply, sf, su));
+        CHECK(su == sreply.size());
+
+        // First KeepAlive would normally be silent, but now it carries the push.
+        Header hk;
+        hk.service_id = 0; hk.method_id = 5; hk.token = 7;
+        hk.service_hash = service_hash::kConnection;
+        auto kframe = client_frame(ws::Binary, build_message(hk, {}));
+        auto kreply = s.feed(kframe.data(), kframe.size());
+        CHECK(!kreply.empty());
+        ws::Frame nf; size_t nu = 0;
+        CHECK(ws::decode(kreply, nf, nu));
+        Message nm = parse_message(nf.payload);
+        CHECK(nm.header.service_hash.value() == service_hash::kNotificationListener);
+        CHECK(nm.header.method_id == 1);  // OnNotificationReceived
+
+        // The push happens once: a second KeepAlive is silent again.
+        auto kreply2 = s.feed(kframe.data(), kframe.size());
+        CHECK(kreply2.empty());
     }
 
     // --- ConnectionService.KeepAlive (method 5) gets NO reply (NO_RESPONSE) ---

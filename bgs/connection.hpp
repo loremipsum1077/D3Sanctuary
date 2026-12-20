@@ -174,6 +174,14 @@ private:
             // it periodically and expects nothing back. Replying (even an empty OK)
             // is an unexpected message that makes the client treat the link as
             // unhealthy ("Disconnected from Diablo Network"), so stay silent.
+            // We piggy-back the initial-login push on the first keepalive after the
+            // session is created: by then the client's per-account subsystems exist,
+            // so OnInitialLoginData does not crash on a not-yet-created one. The push
+            // is a separate server-initiated notification, not a keepalive reply.
+            if (session_created_ && !initial_login_sent_) {
+                initial_login_sent_ = true;
+                return build_initial_login_push();
+            }
             return {};
         }
 
@@ -220,34 +228,27 @@ private:
         return out;
     }
 
-    // Pushes OnLogonComplete(success) + OnGameAccountSelected to the client, called
-    // from the VerifyWebCredentials path once the client finishes its web login.
+    // Pushes OnLogonComplete(success) to the client, called from the
+    // VerifyWebCredentials path once the client finishes its web login. The 2.8
+    // auth-client listener (hash 0x71240E35) registers only methods 5/10/12 -- it
+    // has no OnGameAccountSelected (method 14) -- so we do not push one. The client
+    // learns its game account from the InitialLoginData notification's target id.
     std::vector<uint8_t> complete_logon() {
         std::vector<uint8_t> out;
         LogonResult result;
         result.error_code = 0;
-        result.account_id = {0x100000000ULL, 1};
-        result.game_account_id.push_back({0x200000000ULL, 1});
+        result.account_id = make_account_id(1);
+        result.game_account_id.push_back(make_game_account_id(1));
         result.battle_tag = "Tester#1234";
         result.available_region.push_back(1);
         result.connected_region = 1;
         result.geoip_country = "US";
-        GameAccountSelectedRequest sel;
-        sel.result = 0;
-        sel.game_account = {0x200000000ULL, 1};
 
         auto complete = ws::encode(
             ws::Binary, build_request(service_hash::kAuthClient, /*OnLogonComplete*/ 5,
                                       server_token_, result.serialize()));
         server_token_ += 2;
         out.insert(out.end(), complete.begin(), complete.end());
-
-        auto sel_call = ws::encode(
-            ws::Binary, build_request(service_hash::kAuthClient,
-                                      /*OnGameAccountSelected*/ 14, server_token_,
-                                      sel.serialize()));
-        server_token_ += 2;
-        out.insert(out.end(), sel_call.begin(), sel_call.end());
         return out;
     }
 
@@ -288,7 +289,27 @@ private:
         log("SessionService.CreateSession -> CreateSessionResponse");
         CreateSessionResponse resp;
         resp.session_id = "d3-session-" + std::to_string(++session_counter_);
+        // The client then sits on "Retrieving Hero List" and waits for the server to
+        // push the initial login data. We do NOT push it inline here: the client is
+        // still wiring up its per-account subsystems at this point, and pushing too
+        // early makes OnInitialLoginData dereference a not-yet-created subsystem and
+        // crash. We push on the first keepalive instead (see handle_frame), by which
+        // time those subsystems exist.
+        session_created_ = true;
         return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
+    }
+
+    // Builds the OnNotificationReceived(InitialLoginData) push frame.
+    std::vector<uint8_t> build_initial_login_push() {
+        log("  -> OnNotificationReceived(InitialLoginData, empty hero list)");
+        EntityId account_id = make_account_id(1);
+        EntityId game_account_id = make_game_account_id(1);
+        auto notif = ws::encode(
+            ws::Binary, build_request(service_hash::kNotificationListener,
+                                      /*OnNotificationReceived*/ 1, server_token_,
+                                      build_initial_login_notification(account_id, game_account_id)));
+        server_token_ += 2;
+        return notif;
     }
 
     // AccountService.GetAccountState: answer with an empty account state (valid;
@@ -304,6 +325,8 @@ private:
     uint32_t server_token_ = 2; // token space for server-initiated calls
     bool upgraded_ = false;
     bool closed_ = false;
+    bool session_created_ = false;     // CreateSession handled; ready to push login data
+    bool initial_login_sent_ = false;  // InitialLoginData push already sent once
     uint32_t client_counter_ = 0;
 };
 

@@ -200,6 +200,15 @@ struct EntityId {
     }
 };
 
+// bnet EntityId "high" type tags: the top 16 bits (>>48) select the entity kind.
+// The retail client checks these, so the account/game-account highs must use the
+// 1<<56 / 2<<56 tags, not 1<<32. The game-account high also carries a fixed D3
+// program suffix (0x0100004433, program "D3"). Low holds the persistent id.
+inline constexpr uint64_t kAccountIdHigh = 0x0100000000000000ULL;
+inline constexpr uint64_t kGameAccountIdHigh = 0x0200000100004433ULL;
+inline EntityId make_account_id(uint64_t low) { return EntityId{kAccountIdHigh, low}; }
+inline EntityId make_game_account_id(uint64_t low) { return EntityId{kGameAccountIdHigh, low}; }
+
 // --- bgs.protocol.authentication.v1.LogonResult ---
 //   uint32   error_code      = 1;  (required; 0 = success)
 //   EntityId account_id       = 2;
@@ -404,6 +413,94 @@ inline std::vector<uint8_t> build_client_response(const std::vector<uint8_t> &d3
 inline std::vector<uint8_t> empty_hero_digest_list() {
     ProtoWriter w; // no digest_list entries
     return w.take();
+}
+
+// D3.OnlineService.EntityId uses varint uint64 fields (unlike the bnet EntityId
+// near the top of this file, whose high/low are fixed64).
+inline std::vector<uint8_t> d3_entity_id(uint64_t id_high, uint64_t id_low) {
+    ProtoWriter w;
+    w.varint_field(1, id_high); // id_high (required)
+    w.varint_field(2, id_low);  // id_low  (required)
+    return w.take();
+}
+
+// D3.Account.BannerConfiguration: nine required scalar fields (1..9). All-zero is a
+// valid "no banner chosen" configuration for a fresh account.
+inline std::vector<uint8_t> default_banner_configuration() {
+    ProtoWriter w;
+    for (uint32_t f = 1; f <= 9; ++f) w.varint_field(f, 0);
+    return w.take();
+}
+
+// D3.Account.Digest: the account-level digest InitialLoginData requires. Minimal
+// valid form for a fresh account (version, last-played hero = none, default banner,
+// no flags); the remaining fields are optional.
+inline std::vector<uint8_t> default_account_digest() {
+    ProtoWriter w;
+    w.varint_field(1, 1);                                // version (required)
+    w.message_field(2, d3_entity_id(0, 0));             // last_played_hero_id (required)
+    w.message_field(3, default_banner_configuration()); // banner_configuration (required)
+    w.varint_field(4, 0);                                // flags (required)
+    return w.take();
+}
+
+// --- Initial login data push (the hero list the client waits for) ---
+// After login the 2.8 client sits on "Retrieving Hero List" until the server pushes
+// the initial login data as a bnet notification (NotificationListener.OnNotification-
+// Received). The notification is a bgs Notification carrying two D3 attributes:
+//   "D3.NotificationMessage.MessageId" = 1  (this payload is an InitialLoginDataResponse)
+//   "D3.NotificationMessage.Payload"   = the serialized InitialLoginDataResponse
+// InitialLoginDataResponse { error_code(1)=0; service_id(2)=1; login_data(3)=InitialLoginData }
+// InitialLoginData { game_account_settings(1); hero_digests(2); account_digest(3); ... }
+// We send an empty hero list (new account -> empty character screen).
+inline std::vector<uint8_t> build_initial_login_notification(const EntityId &account_id,
+                                                             const EntityId &game_account_id) {
+    // InitialLoginData has seven REQUIRED fields (proto2); if any is missing the
+    // client's parser rejects the whole message and silently stays on the dialog.
+    // Empty sub-messages satisfy the ones whose own fields are all optional/repeated.
+    ProtoWriter login_data;
+    login_data.message_field(1, std::vector<uint8_t>{});   // game_account_settings (all optional)
+    login_data.message_field(2, empty_hero_digest_list()); // hero_digests (empty list = no heroes)
+    login_data.message_field(3, default_account_digest()); // account_digest (has required fields)
+    login_data.message_field(4, std::vector<uint8_t>{});   // guilds (empty GuildInfoList)
+    login_data.message_field(5, std::vector<uint8_t>{});   // guild_invites (empty InviteInfoList)
+    login_data.bytes_field(6, std::vector<uint8_t>{});     // seen_tutorials (empty)
+    login_data.string_field(7, "Default");                 // matchmaking_pool
+
+    // InitialLoginDataResponse { error_code=0, service_id=0, login_data=... }
+    // BnetRID::OnInitialLoginData only applies the data when the response's service_id
+    // equals the client's expected service_id. The 2.8 client never sends a
+    // ProcessClientRequest to negotiate one, so its expected value is the default 0.
+    ProtoWriter resp;
+    resp.varint_field(1, 0);
+    resp.varint_field(2, 0);
+    resp.message_field(3, login_data.take());
+    auto resp_bytes = resp.take();
+
+    // Attribute { name="...MessageId", value=Variant{ int_value(3)=1 } }
+    ProtoWriter v_id;
+    v_id.varint_field(3, 1);
+    ProtoWriter a_id;
+    a_id.string_field(1, "D3.NotificationMessage.MessageId");
+    a_id.message_field(2, v_id.take());
+
+    // Attribute { name="...Payload", value=Variant{ message_value(7)=resp } }
+    ProtoWriter v_payload;
+    v_payload.bytes_field(7, resp_bytes);
+    ProtoWriter a_payload;
+    a_payload.string_field(1, "D3.NotificationMessage.Payload");
+    a_payload.message_field(2, v_payload.take());
+
+    // Notification { sender_id(1), target_id(2), type(3), attribute(4) x2, target_account_id(6) }
+    ProtoWriter n;
+    EntityId sender; // {0, 0}
+    n.message_field(1, sender.serialize());
+    n.message_field(2, game_account_id.serialize());
+    n.string_field(3, "D3.NotificationMessage");
+    n.message_field(4, a_id.take());
+    n.message_field(4, a_payload.take());
+    n.message_field(6, account_id.serialize());
+    return n.take();
 }
 
 } // namespace bgs
