@@ -12,7 +12,7 @@ struct ClientBuild {
 };
 
 inline constexpr ClientBuild kClientBuilds[] = {
-    {"2.8.0.99920", "@CLIENT_2_8_0_99920@"},
+    {"2.8.0.99920", "753d5f79d12b035b7268fdb255b5b2502ec858d149b6ebb62969a6e92dd23cc4"},
 };
 
 inline const ClientBuild* find_client_build(const std::string& sha256) {

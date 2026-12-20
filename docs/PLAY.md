@@ -62,7 +62,7 @@ Play checks the SHA-256 of `Diablo III64.exe` against the builds known to work a
 
 | Build | SHA-256 |
 |---|---|
-| 2.8.0.99920 (Windows) | See `client_builds.hpp`. |
+| 2.8.0.99920 (Windows) | `753d5f79d12b035b7268fdb255b5b2502ec858d149b6ebb62969a6e92dd23cc4` |
 
 `--any-client` starts an unknown build anyway, with a warning.
 
