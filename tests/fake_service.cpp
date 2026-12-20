@@ -35,6 +35,10 @@ int main(int argc, char** argv) {
     Network network;
     const Socket s = socket(AF_INET, SOCK_STREAM, 0);
     const auto address = loopback(static_cast<uint16_t>(port));
+#ifndef _WIN32
+    int reuse = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+#endif
     if (!valid(s) || bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0 || listen(s, 8) != 0)
         return 3;
     std::cout << "listening" << std::endl;

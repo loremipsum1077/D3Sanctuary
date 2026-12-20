@@ -497,7 +497,9 @@ class Management(unittest.TestCase):
         "if sys.argv[0].endswith('pc_messages.py'):\n"
         "    open(args[1], 'w').write('fake\\n'); sys.exit(0)\n"
         "port = int(args[args.index('--listen' if '--listen' in args else '--port') + 1])\n"
-        "s = socket.socket(); s.bind(('127.0.0.1', port)); s.listen(8)\n"
+        "s = socket.socket()\n"
+        "if sys.platform != 'win32': s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+        "s.bind(('127.0.0.1', port)); s.listen(8)\n"
         "while True: s.accept()[0].close()\n")
 
     def play_setup(self, **overrides):

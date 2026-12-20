@@ -301,6 +301,11 @@ inline bool port_free(uint16_t port) {
 #ifdef _WIN32
     BOOL exclusive = TRUE;
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
+#else
+    // As the servers do, so connections from the last run that linger in
+    // TIME_WAIT do not count as the port being taken.
+    int reuse = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
 #endif
     const auto address = loopback(port);
     const bool ok = bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0;
