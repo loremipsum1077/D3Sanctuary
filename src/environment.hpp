@@ -6,18 +6,31 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace sanctuary {
 
 inline std::filesystem::path environment_path(const char* name) {
 #ifdef _WIN32
     const std::wstring wide(name, name + std::strlen(name));
-    wchar_t* value = nullptr;
-    size_t length = 0;
-    if (_wdupenv_s(&value, &length, wide.c_str()) || !value) return {};
-    std::filesystem::path path(value);
-    std::free(value);
-    return path;
+    std::wstring value(256, L'\0');
+    for (;;) {
+        const DWORD size = GetEnvironmentVariableW(wide.c_str(), value.data(), static_cast<DWORD>(value.size()));
+        if (!size) return {};
+        if (size < value.size()) {
+            value.resize(size);
+            return std::filesystem::path(value);
+        }
+        value.resize(size);
+    }
 #else
     const char* value = std::getenv(name);
     return value ? std::filesystem::u8path(value) : std::filesystem::path();

@@ -223,9 +223,16 @@ private:
         start("login", {config_.login_server, number(ports_.login), "--web-port", number(ports_.web),
                         "--game-port", number(ports_.gateway)},
               {{"D3_DATA_DIR", utf8(data)}}, ports_.login, 30s);
+#ifdef _WIN32
+        // On Windows the TLS front is this program, through the system's SChannel.
+        start("tls", {self_path(), "tls", "--listen", number(ports_.tls), "--forward", number(ports_.login),
+                      "--certdir", fs::absolute(data / "tls")},
+              {}, ports_.tls, 60s);
+#else
         start("tls", {config_.python, scripts / "bgs/tls_front.py", "--listen", number(ports_.tls), "--forward",
                       number(ports_.login), "--certdir", data / "tls"},
               {}, ports_.tls, 60s);
+#endif
         start("game", {config_.game_server, config_.game_data},
               {{"D3_DATA_DIR", utf8(data)}, {"D3_SERVE_PORT", number(ports_.game)}}, ports_.game, 600s,
               config_.game_server.parent_path());

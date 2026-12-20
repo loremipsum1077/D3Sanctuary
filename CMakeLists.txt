@@ -12,7 +12,7 @@ target_compile_definitions(d3sanctuary PRIVATE D3_VERSION="${PROJECT_VERSION}")
 find_package(Threads REQUIRED)
 target_link_libraries(d3sanctuary PRIVATE simulation server_data sanctuary_storage Threads::Threads)
 if(WIN32)
-  target_link_libraries(d3sanctuary PRIVATE ws2_32)
+  target_link_libraries(d3sanctuary PRIVATE ws2_32 secur32 crypt32 ncrypt)
 endif()
 install(TARGETS d3sanctuary RUNTIME DESTINATION bin)
 
