@@ -24,8 +24,9 @@ def table(limit, players, second, ranges=()):
              "type\t8\tDT_OPTIONAL\t0",
              "type\t9\tAttributeSetValueMessage\t1", header, number(), "field\t7\t1\t0\t0\t0\t1\t-1\t0\t0", end,
              "type\t10\tGameAccountHandle\t1", number(), number(), end,
-             "type\t11\tNewPlayerMessage\t1", header, number(), number(), "field\t10\t1\t0\t0\t0\t1\t-1\t0\t0", end]
-    parts += [f"message\t{n}\t{t}" for n, t in ((16, 4), (18, 4), (20, 5), (30, 6), (46, 11), (80, 9), (436, 6))]
+             "type\t11\tNewPlayerMessage\t1", header, number(), number(), "field\t10\t1\t0\t0\t0\t1\t-1\t0\t0", end,
+             "type\t12\tActorMessage\t1", header, number(), number(), end]
+    parts += [f"message\t{n}\t{t}" for n, t in ((16, 4), (18, 4), (20, 5), (30, 6), (46, 11), (63, 12), (64, 12), (80, 9), (436, 6))]
     return Table("\n".join(parts), Attributes(ATTRIBUTES, ranges))
 
 
@@ -79,6 +80,16 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(self.pc.decode(Reader(sent[4:]))[1], [[46], 0, hero, [shown, 17459]])
         back, out = self.session.from_client(frame(self.pc, 46, [[46], 0, 5, [1, 17459]])[4:])
         self.assertEqual(self.console.decode(Reader(out[0][4:]))[1][3], [900, 17459])
+
+    def test_actors_that_the_pc_lacks_are_hidden(self):
+        session = Session(self.console, self.pc, lambda text: None, frozenset({100}))
+
+        def sent(number, value, extra=None):
+            return len(session.from_server(frame(self.console, number, [[number, 0], *value], extra)[4:]))
+        attribute = [None, 1]
+        self.assertEqual([sent(63, [7, 100]), sent(63, [8, 200])], [1, 0])
+        self.assertEqual([sent(80, [7, attribute], [(None, 4)]), sent(80, [8, attribute], [(None, 4)])], [1, 0])
+        self.assertEqual([sent(64, [8, 0]), sent(63, [8, 100])], [0, 1])
 
     def test_damaged_input(self):
         with self.assertRaises(FormatError):

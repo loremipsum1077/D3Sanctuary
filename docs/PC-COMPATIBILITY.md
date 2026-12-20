@@ -195,7 +195,7 @@ On 2026-12-20 the guarded Windows 2.8.0.99920 client entered a game run by the S
 1. Build the [full server](HYBRID.md#full-link-and-first-boot).
 2. Write both message tables below `build`: run the server once with `D3_WRITE_MESSAGES`, and run `tools/pc_messages.py`.
 3. Start the server with `D3_SERVE_PORT=6666` and `D3_HERO_STORE` set to the file that the login server has in `BGS_HERO_STORE`.
-4. Run `python tools/pc_gateway.py build/console-messages.tsv build/messages.tsv <Decomp>/src/X/Common/Attributes/FastAttributeDefs.inc`.
+4. Run `python tools/pc_gateway.py build/console-messages.tsv build/messages.tsv <Decomp>/src/X/Common/Attributes/FastAttributeDefs.inc --install "$D3_INSTALL"`.
 5. Start the [login services](../bgs/README.md) and the guarded client, pick the hero and press Start Game.
 
 Facts that the run confirmed:
@@ -203,6 +203,7 @@ Facts that the run confirmed:
 - The game connection is plain TCP. Each packet is a four-byte length and the recovered bit packing.
 - The client sends its protocol hash when it joins. The table tool computes the same value now that it applies enum limits as the client does at startup.
 - The PC client ends the game with "The game assets between the client and the server don't match" for **any message it does not handle**. The text does not prove a data mismatch. The gateway drops the messages that only consoles use.
+- The Switch data places a few objects that the PC game does not have, for example outside the New Tristram gate. The client draws them as pink "BAD DATA" shapes. With `--install`, the gateway leaves them out.
 
 Progress is saved beside the hero store: `hero-<number>.bin` for each hero, `account.bin` for normal heroes and `account-hardcore.bin` for hardcore heroes. The server saves once a minute and when the client leaves. The previous save stays in a `.old` file. On the same day the hero finished the New Tristram gate fight with its own attacks and reached level 2. After all services and the client restarted, it resumed in town with its level, new skill and quest step.
 
@@ -210,7 +211,6 @@ For a hidden test window, note that the client ignores targets unless the real m
 
 Known gaps:
 
-- The Switch data places a few objects that the PC client has no data for. The client draws them as pink "BAD DATA" shapes, for example outside the New Tristram gate.
 - Loot, trading, town services, later areas and more than one player have not been tested.
 - Embedded hero, quest and crafting data is passed on unchanged. Its fields have not been compared.
 

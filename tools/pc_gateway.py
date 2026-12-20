@@ -17,6 +17,8 @@ HOST = "127.0.0.1"
 LIMIT = 1 << 20
 BOUNDED, VARIABLE_COUNT, FLOAT16 = 1 << 4, 1 << 3, 1 << 7
 JOIN_PC, JOIN_CONSOLE, VERSIONS, ESTABLISHED, NEW_PLAYER = 16, 18, 20, 41, 46
+PRELOAD_ACTOR, ENTER_ACTOR, LEAVE_ACTOR = 5, 63, 64
+ACTOR_GROUP = 1
 LOGIN_ACCOUNT = 1  # The only game account of the login server in bgs.
 # Console numbers of messages that only the console client handles, such as
 # saving on the device. The PC client ends the game when it gets one of them.
@@ -344,8 +346,9 @@ class Frames:
 
 
 class Session:
-    def __init__(self, console, pc, log=print):
+    def __init__(self, console, pc, log=print, actors=None):
         self.console, self.pc, self.log = console, pc, log
+        self.actors, self.hidden = actors, set()  # What the client can draw, and what it cannot.
         self.down, self.up = Translator(console, pc), Translator(pc, console)
         self.counts, self.join = Counter(), None
 
@@ -380,13 +383,26 @@ class Session:
             out.append(frame(self.console, other, self.up.message(number, other, value), extra))
         return back, out
 
+    def hides(self, number, value):
+        """Is this message about an actor that the PC game does not have?"""
+        if len(value) < 2 or not isinstance(value[1], int):
+            return False
+        if self.actors and number in (PRELOAD_ACTOR, ENTER_ACTOR) and value[2] not in self.actors:
+            if value[1] not in self.hidden:
+                self.log(f"hidden: actor {value[2]} is not in the PC game")
+            self.hidden.add(value[1])
+        found = value[1] in self.hidden
+        if number == LEAVE_ACTOR:
+            self.hidden.discard(value[1])
+        return found
+
     def from_server(self, packet):
         out, reader = [], Reader(packet)
         while found := self.console.decode(reader):
             number, value, extra = found
             self.note("server", self.console, number)
             other = to_pc(number)
-            if number in CONSOLE_ONLY or other not in self.pc.messages:
+            if number in CONSOLE_ONLY or other not in self.pc.messages or self.hides(number, value):
                 continue
             if number == NEW_PLAYER and value[2] == self.join["hero"]:
                 # The server makes up an account number. The client shows the hero
@@ -419,9 +435,18 @@ def copy(source, frames, handle, stop):
         stop()
 
 
-def serve(client, port, console, pc):
+def read_actors(install):
+    """Read the numbers of all actors from the user's own PC installation."""
+    from casc_storage import Storage
+    from compare_definitions import read_contents
+    storage = Storage(install)
+    files = storage.folder("Base")[2]
+    return frozenset(read_contents(storage.read(files["CoreTOC.dat"]))[0][ACTOR_GROUP])
+
+
+def serve(client, port, console, pc, actors):
     server = socket.create_connection((HOST, port))
-    session = Session(console, pc, lambda text: print(text, flush=True))
+    session = Session(console, pc, lambda text: print(text, flush=True), actors)
     send = threading.Lock()
 
     def stop():
@@ -457,7 +482,9 @@ if __name__ == "__main__":
     parser.add_argument("attributes", type=Path, help="FastAttributeDefs.inc of the Decomp checkout")
     parser.add_argument("--port", type=int, default=6665, help="where the PC client connects")
     parser.add_argument("--server", type=int, default=6666, help="D3_SERVE_PORT of the server")
+    parser.add_argument("--install", type=Path, help="the PC game folder, to leave out objects it does not have")
     options = parser.parse_args()
+    actors = read_actors(options.install) if options.install else None
     definitions = options.attributes.read_text(encoding="utf-8")
     tables = (Table(options.console.read_text(), Attributes(definitions)),
               Table(options.pc.read_text(), Attributes(definitions, PC_RANGES)))
@@ -466,4 +493,4 @@ if __name__ == "__main__":
         while True:
             accepted, _ = listener.accept()
             accepted.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            threading.Thread(target=serve, args=(accepted, options.server, *tables), daemon=True).start()
+            threading.Thread(target=serve, args=(accepted, options.server, *tables, actors), daemon=True).start()
