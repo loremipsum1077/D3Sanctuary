@@ -70,6 +70,15 @@ inline void no_delay(Socket s) {
 // keeps one direction at a time.
 inline void serve_client(Socket client, const Options& options, const Table& console, const Table& pc,
                          const std::optional<std::set<int64_t>>& actors, Console& out) {
+    // Wait for the client's first bytes before calling the game server, so a
+    // readiness check that connects and closes never reaches it.
+    std::string first(65536, '\0');
+    const auto got = recv(client, first.data(), static_cast<int>(first.size()), 0);
+    if (got <= 0) {
+        play::close_socket(client);
+        return;
+    }
+    first.resize(static_cast<size_t>(got));
     const Socket server = socket(AF_INET, SOCK_STREAM, 0);
     const auto address = play::loopback(options.server);
     if (!play::valid(server) || connect(server, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0) {
@@ -88,14 +97,20 @@ inline void serve_client(Socket client, const Options& options, const Table& con
             shut(server);
         }
     };
-    auto pump = [&](Socket from, bool up) {
+    auto pump = [&](Socket from, bool up, std::string pending) {
         Frames frames;
         std::string buffer(65536, '\0');
         try {
             for (;;) {
-                const auto n = recv(from, buffer.data(), static_cast<int>(buffer.size()), 0);
-                if (n <= 0) break;
-                for (const auto& packet : frames.feed(buffer.substr(0, static_cast<size_t>(n)))) {
+                std::string data;
+                if (!pending.empty()) {
+                    data.swap(pending);
+                } else {
+                    const auto n = recv(from, buffer.data(), static_cast<int>(buffer.size()), 0);
+                    if (n <= 0) break;
+                    data = buffer.substr(0, static_cast<size_t>(n));
+                }
+                for (const auto& packet : frames.feed(data)) {
                     std::lock_guard<std::mutex> hold(lock);
                     if (up) {
                         const auto packets = session.from_client(packet);
@@ -116,8 +131,8 @@ inline void serve_client(Socket client, const Options& options, const Table& con
         }
         stop();
     };
-    std::thread other(pump, server, false);
-    pump(client, true);
+    std::thread other(pump, server, false, std::string());
+    pump(client, true, first);
     other.join();
     play::close_socket(client);
     play::close_socket(server);
