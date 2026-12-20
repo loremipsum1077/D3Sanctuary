@@ -13,6 +13,35 @@ ctest --test-dir build -C Release --output-on-failure
 cmake --install build --config Release --prefix build/stage
 ```
 
+### Server data
+
+Install only `d3sanctuary` from the staging directory. TownPortal can configure it through **Finish setup**, **Save source** and **Save packs**. A new instance also works without any data. To try the included synthetic pack in a fresh scratch directory with PowerShell, run from the repository root after installation.
+
+```powershell
+$server = "build/stage/bin/d3sanctuary.exe"
+$demo = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
+& $server setup --data-dir $demo.FullName --json
+@{ Schema = 1; Sources = @{ Platform = "None"; Packs = (Resolve-Path examples/packs).Path } } |
+    ConvertTo-Json -Depth 5 | Set-Content (Join-Path $demo.FullName "data-sources.json") -Encoding utf8
+& $server data --data-dir $demo.FullName --validate --json
+& $server data --data-dir $demo.FullName --record sno.25/104 --json
+```
+
+The garden pack supplies five usable definitions. The monster references a behavior and a treasure class. A catalog query without either flag reports indexed, missing, loose and custom ID counts. Validation checks winning records and their dependencies. Check the counts and issues even when the catalog opens successfully. A record lookup reports its source, byte count and definition status without printing file contents or paths.
+
+Use absolute paths in the private schema 1 `Sources` object.
+
+| Field | Meaning |
+|---|---|
+| Platform | `None` (default), `Loose`, `PS4` or `Switch` |
+| Base | Export folder or unpacked console folder. Loose scans visit the root, `metadata`, `definitions`, `pack`, `loose`, `2.7.7/loose` and `save/2.7.7/loose` in order. Later folders win. |
+| Update | Optional separate PS4 update. Merged layouts and adjacent `-patch` or `-UPDATE` folders are recognized. |
+| ConsoleIndex | Optional external 2.7.7 `coretoc.dat`. When omitted, Sanctuary searches the selected layout. Index entries alone supply no record bytes. Archive layouts are checked for the base and patch files. The server does not extract CPK payloads. |
+| Packs | Folder of schema 1 JSON packs. An entry supplies an inline `value` or a pack-relative `file`. |
+| PackOrder | Array of choices such as `[{"File":"garden.json","Enabled":true}]`, highest priority first. Unlisted files stay disabled. With no choices, later filenames win and each override must name the next provider in `replaces`. |
+
+Startup and diagnostics build the same catalog in memory. The running instance keeps its selection until restart. Diagnostics read the latest saved configuration. Keep external resources accessible because they open on demand. A saved configuration takes precedence over legacy `console.d3p` and `packs.d3p` files. Invalid settings fail before the startup heartbeat. No helper process or temporary provider tables are needed.
+
 ### Run the independent world
 
 ```sh
@@ -71,7 +100,8 @@ Pass arguments individually. Read newline-delimited JSON continuously. Each shor
 | Command | Behavior |
 |---|---|
 | setup | Creates the directory and management-v1 marker. Safe to repeat. Returns `configured`. |
-| doctor | Checks setup and process health. Adds boolean capabilities for synthetic, retail, nsd3recomp and saves. Only synthetic is implemented. |
+| doctor | Checks setup and process health. The top-level `nativeData` flag identifies a combined build. Of the runtime capabilities, only synthetic is implemented. |
+| data | Opens the catalog. Use either `--validate` for coverage or `--record KEY` for a single lookup. |
 | start --synthetic | Runs one foreground heartbeat loop per directory. No child processes or network traffic. |
 | status | Reports `stopped` when the OS lock is free. Otherwise checks for a heartbeat within three seconds. |
 | stop | Requests shutdown through a local file and waits up to about 2.5 seconds for lock release. Succeeds if already stopped. |
@@ -79,11 +109,11 @@ Pass arguments individually. Read newline-delimited JSON continuously. Each shor
 
 | Exit | Codes |
 |---|---|
-| 0 | simulation_complete, configured, started (event), running, stopped |
+| 0 | simulation_complete, configured, started (event), running, stopped, data_ready, record_loaded |
 | 2 | invalid_arguments |
-| 3 | setup_required, runtime_unavailable (plain start), saves_unavailable |
+| 3 | setup_required, runtime_unavailable (plain start), saves_unavailable, data_unprepared, indexed_only, record_missing |
 | 4 | busy, already_running, heartbeat_stale, stop_timeout |
-| 5 | storage_error |
+| 5 | storage_error, invalid_provider, record_unreadable, data_setup_failed |
 | 6 | scene_failed, spawn_failed, schedule_failed, movement_failed, simulation_failed, shutdown_failed |
 
 Retry `busy` after the current command completes. After a timeout, check status again. Never delete lock files to force a restart. OS ownership ends on process exit, and the next start clears any abandoned stop request. The files are internal implementation details. Use the CLI for all control operations.

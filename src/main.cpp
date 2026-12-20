@@ -1,4 +1,5 @@
 #include "lock.hpp"
+#include "definitions/registry.hpp"
 #include "world.hpp"
 #include <chrono>
 #include <csignal>
@@ -23,9 +24,40 @@ struct SimulationResult {
     std::size_t rejected = 0;
 };
 
-// All string values in the wire format come from fixed literals.
+// Only catalog identifiers are exposed. Reject path-like or non-identifier
+// values from legacy manifests rather than printing arbitrary local text.
+std::string identifier(const std::string& value, bool key = false) {
+    auto slash = value.find('/');
+    if (key && (slash == 0 || slash == std::string::npos || value.find('/', slash + 1) != std::string::npos))
+        return {};
+    auto allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-";
+    if (value.find_first_not_of(std::string(allowed) + (key ? "/@" : "")) != std::string::npos) return {};
+    return value;
+}
+
+void print_issues(const sanctuary::definitions::Coverage& report) {
+    std::cout << R"(,"blocked":)" << report.blocked << R"(,"unsupported":)" << report.unsupported
+              << R"(,"inactive":)" << report.inactive << R"(,"issues":[)";
+    bool first = true;
+    for (const auto& issue : report.issues) {
+        if (!first) std::cout << ',';
+        first = false;
+        std::cout << R"({"record":")" << identifier(issue.record, true)
+                  << R"(","owner":")" << identifier(issue.owner)
+                  << R"(","custom":)" << (issue.custom ? "true" : "false")
+                  << R"(,"status":")" << status_name(issue.status)
+                  << R"(","dependency":")" << identifier(issue.dependency, true)
+                  << R"(","reason":")" << issue.reason << R"("})";
+    }
+    std::cout << ']';
+}
 struct Output {
     bool json = false;
+    std::size_t bytes = 0, providers = 0;
+    sanctuary::data::Counts counts;
+    sanctuary::definitions::Coverage coverage;
+    std::optional<sanctuary::definitions::Definition> definition;
+    bool validate = false;
     std::string command = "unknown";
 
     int report(const char* code, int result, const char* state = "unknown",
@@ -35,8 +67,22 @@ struct Output {
                       << command << "\",\"ok\":" << (result == 0 ? "true" : "false")
                       << ",\"code\":\"" << code << "\",\"state\":\"" << state
                       << "\",\"playable\":false";
+            if (command == "data" || (command == "start" && result == 0))
+                std::cout << R"(,"indexed":)" << counts.indexed << R"(,"missing":)" << counts.missing
+                          << R"(,"loose":)" << counts.loose << R"(,"custom":)" << counts.custom
+                          << R"(,"providers":)" << providers << R"(,"bytes":)" << bytes;
+            if (definition || validate)
+                std::cout << R"(,"checked":)" << coverage.checked << R"(,"available":)" << coverage.available
+                          << R"(,"parsed":)" << coverage.parsed << R"(,"usable":)" << coverage.usable
+                          << R"(,"invalid":)" << coverage.invalid;
+            if (definition || validate) print_issues(coverage);
+            if (definition)
+                std::cout << R"(,"definitionStatus":")" << status_name(definition->status) << '"'
+                          << R"(,"definition":")" << definition->type() << R"(","rows":)" << definition->rows()
+                          << R"(,"references":)" << definition->references.size()
+                          << R"(,"unresolved":)" << definition->unresolved.size();
             if (command == "doctor")
-                std::cout << R"(,"capabilities":{"synthetic":true,"retail":false,"nsd3recomp":false,"saves":false})";
+                std::cout << R"(,"nativeData":true,"capabilities":{"synthetic":true,"retail":false,"nsd3recomp":false,"saves":false})";
             if (run)
                 std::cout << ",\"ticks\":" << run->ticks << ",\"players\":" << run->players
                           << ",\"moves\":" << run->moves << ",\"rejected\":" << run->rejected
@@ -45,6 +91,16 @@ struct Output {
             std::cout << "}" << std::endl;
         } else {
             std::cout << command << ": " << code << " (" << state << ")";
+            if (command == "data" || (command == "start" && result == 0))
+                std::cout << " indexed=" << counts.indexed << " missing=" << counts.missing
+                          << " loose=" << counts.loose << " custom=" << counts.custom << " bytes=" << bytes;
+            if (definition || validate)
+                std::cout << " checked=" << coverage.checked << " available=" << coverage.available
+                          << " parsed=" << coverage.parsed << " usable=" << coverage.usable
+                          << " invalid=" << coverage.invalid;
+            if (definition)
+                std::cout << " definition=" << definition->type() << " rows=" << definition->rows()
+                          << " unresolved=" << definition->unresolved.size();
             if (run)
                 std::cout << " ticks=" << run->ticks << " players=" << run->players
                           << " moves=" << run->moves << " rejected=" << run->rejected
@@ -118,6 +174,38 @@ int simulate(const Output& out) {
     return finish(out, world, {world.tick(), moves, *cell, world.players()});
 }
 
+void describe(Output& out, const sanctuary::data::Provider& provider) {
+    for (const auto& pair : provider.categories()) {
+        out.counts.indexed += pair.second.indexed;
+        out.counts.missing += pair.second.missing;
+        out.counts.custom += pair.second.custom;
+        out.counts.loose += pair.second.loose;
+    }
+}
+
+int inspect_data(Output& out, const fs::path& root, const std::string& key) {
+    using namespace sanctuary::data;
+    if (!fs::exists(root / "data-sources.json") && !fs::is_regular_file(root / "console.d3p") && !fs::is_regular_file(root / "packs.d3p"))
+        return out.report("data_unprepared", 3);
+    Provider provider(root);
+    sanctuary::definitions::Registry registry(provider);
+    describe(out, provider);
+    if (key.empty()) {
+        if (out.validate) out.coverage = registry.audit();
+        return out.report("data_ready", 0, "catalog");
+    }
+    out.providers = provider.sources(key).size();
+    const auto& record = registry.inspect(key);
+    out.definition = record;
+    registry.summarize(out.coverage, key);
+    using sanctuary::definitions::Status;
+    if (record.status == Status::unreadable) return out.report("record_unreadable", 5);
+    if (!record.bytes) return out.report(provider.indexed(key) ? "indexed_only" : "record_missing", 3);
+    out.bytes = record.bytes;
+    return out.report("record_loaded", 0, record.source == Kind::loose ? "loose" :
+        record.source == Kind::json ? "pack_json" : "pack_file");
+}
+
 void touch(const fs::path& file) {
     std::ofstream stream;
     stream.exceptions(std::ios::badbit | std::ios::failbit);
@@ -130,7 +218,7 @@ void clear_request(const fs::path& path) {
     else if (fs::exists(path)) throw std::runtime_error("invalid stop request");
 }
 
-int manage(const Output& out, const fs::path& root, bool synthetic) {
+int manage(Output& out, const fs::path& root, bool synthetic) {
     const auto& command = out.command;
     const auto marker = root / "management-v1";
     const auto instance = root / "instance.lock";
@@ -149,6 +237,7 @@ int manage(const Output& out, const fs::path& root, bool synthetic) {
         return out.report("runtime_unavailable", 3);
 
     std::optional<InstanceLock> process;
+    std::optional<sanctuary::data::Provider> provider;
     {
         // Serialize requests so a delayed stop cannot reach a replacement process.
         InstanceLock control(root / "control.lock");
@@ -174,6 +263,12 @@ int manage(const Output& out, const fs::path& root, bool synthetic) {
         if (command != "start")
             return out.report("stopped", 0, "stopped");
 
+        try {
+            provider.emplace(root);
+            describe(out, *provider);
+        } catch (const std::exception&) {
+            return out.report("data_setup_failed", 5);
+        }
         clear_request(stop);
         touch(pulse);
         fs::last_write_time(pulse, fs::file_time_type::clock::now());
@@ -198,35 +293,46 @@ int main(int argc, char** argv) {
     Output out;
     try {
         fs::path root;
+        std::string key;
         bool synthetic = false;
         bool walk = false;
         bool invalid = false;
         for (int i = 1; i < argc; ++i) {
             const fs::path arg(argv[i]);
             if (arg == "--json" && !out.json) out.json = true;
+            else if (arg == "--validate" && !out.validate) out.validate = true;
             else if (arg == "--synthetic" && !synthetic) synthetic = true;
+            else if (arg == "--record" && key.empty() && i + 1 < argc) {
+                key = fs::path(argv[++i]).u8string();
+                if (key.empty() || key.size() > 512 || key.find('/') == std::string::npos) invalid = true;
+            }
             else if (arg == "--walk" && !walk) walk = true;
             else if (arg == "--data-dir" && root.empty() && i + 1 < argc
                      && fs::path(argv[i + 1]).native().find(fs::path("--").native()) != 0)
                 root = argv[++i];
             else if (out.command == "unknown" &&
-                     (arg == "simulate" || arg == "doctor" || arg == "setup" || arg == "start" ||
+                     (arg == "data" || arg == "simulate" || arg == "doctor" || arg == "setup" || arg == "start" ||
                       arg == "status" || arg == "stop" || arg == "backup" || arg == "restore"))
                 out.command = arg.string();
             else invalid = true;
         }
+        if ((!key.empty() || out.validate) && out.command != "data") invalid = true;
+        if (!key.empty() && out.validate) invalid = true;
         if (out.command == "simulate" && !invalid && !synthetic && root.empty())
             return walk ? simulate_walk(out) : simulate(out);
         if (invalid || walk || root.empty() || out.command == "unknown" || out.command == "simulate" ||
             (synthetic && out.command != "start")) {
             if (!out.json)
-                std::cout << "Usage: d3sanctuary simulate [--walk] [--json]\n"
+                std::cout << "Usage: d3sanctuary data --data-dir DIR [--record KEY | --validate] [--json]\n"
+                             "       d3sanctuary simulate [--walk] [--json]\n"
                              "       d3sanctuary doctor|setup|start|status|stop|backup|restore "
                              "--data-dir DIR [--json] [--synthetic (start only)]\n";
             return out.report("invalid_arguments", 2);
         }
+        if (out.command == "data") return inspect_data(out, root, key);
         return manage(out, root, synthetic);
     } catch (const std::exception&) {
+        if (out.command == "data") return out.report("invalid_provider", 5);
         if (out.command == "simulate") return out.report("simulation_failed", 6);
         return out.report("storage_error", 5);
     }

@@ -3,6 +3,9 @@
 /private/
 /local/
 /data/
+data-sources.json
+*.d3p
+coretoc.dat
 /game/
 /saves/
 /logs/
