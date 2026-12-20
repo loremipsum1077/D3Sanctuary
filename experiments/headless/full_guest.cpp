@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 #include "full_guest.hpp"
+#include "full_link.hpp"
 #include "X/Common/Console/Networking/Connection.h"
 #include "X/Common/Definitions/HeroDefinition.h"
 #include "X/Common/GameBalance.h"
@@ -33,14 +34,6 @@ BOOL GetGameMessageTypeAndSize(GameMessageType type, const XTypeDescriptor*& des
 
 // The counted base of every connection object. The console library owned it.
 bdReferencable::~bdReferencable() {}
-
-// Two byte queues. Each side only appends to one and drains the other.
-struct GuestLink {
-    static constexpr size_t LIMIT = 32768;
-    std::mutex mutex;
-    std::string to_server, to_guest;
-    bool open = true;
-};
 
 namespace {
 class MemoryConnection : public Console::GameNetwork::Connection {
@@ -97,7 +90,9 @@ std::deque<std::shared_ptr<GuestLink>> pending_links;
 struct LogoutContextMessage { RequiredMessageHeader header; int32 context; };
 
 // The disposable hero. It exists only in this process.
-constexpr const char* HERO_NAME = "Synthetic";
+std::string hero_name = "Synthetic";
+uint32 hero_class = 0;  // Zero means a barbarian.
+bool hero_female = false;
 std::mutex hero_mutex;
 D3::Account::SavedDefinition* account;
 D3::Hero::SavedDefinition* hero;
@@ -110,11 +105,13 @@ void create_hero() {
     hero = new D3::Hero::SavedDefinition;
     HeroDefinition_Init(*hero);
     D3::Hero::Digest& digest = *hero->mutable_digest();
-    digest.set_hero_name(HERO_NAME);
-    digest.set_gbid_class(PlayerClassToGBID(PLAYER_CLASS_BARBARIAN));
+    const GBID type = hero_class ? static_cast<GBID>(hero_class) : PlayerClassToGBID(PLAYER_CLASS_BARBARIAN);
+    digest.set_hero_name(hero_name.c_str());
+    digest.set_gbid_class(type);
+    if (hero_female) digest.set_player_flags(digest.player_flags() | 2);
     digest.mutable_hero_id()->set_id_high(0);
     digest.mutable_hero_id()->set_id_low(1);
-    GBHandle handle(GB_HEROS, PlayerClassToGBID(PLAYER_CLASS_BARBARIAN));
+    GBHandle handle(GB_HEROS, type);
     handle.Export(*hero->mutable_saved_attributes()->mutable_gb_handle());
 }
 }  // namespace
@@ -166,18 +163,29 @@ unsigned guest_hero_saves() {
     return hero_saves;
 }
 
-Guest::~Guest() { drop(); }
-
-void Guest::connect() {
-    drop();
+void queue_link(std::shared_ptr<GuestLink> link) {
     {
         std::lock_guard lock(hero_mutex);
         create_hero();
     }
+    std::lock_guard lock(pending_mutex);
+    pending_links.push_back(std::move(link));
+}
+
+void describe_hero(const std::string& name, unsigned type, bool female) {
+    std::lock_guard lock(hero_mutex);
+    if (!name.empty()) hero_name = name;
+    hero_class = type;
+    hero_female = female;
+}
+
+Guest::~Guest() { drop(); }
+
+void Guest::connect() {
+    drop();
     *this = Guest();
     link_ = std::make_shared<GuestLink>();
-    std::lock_guard lock(pending_mutex);
-    pending_links.push_back(link_);
+    queue_link(link_);
 }
 
 void Guest::drop() {

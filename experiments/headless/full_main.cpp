@@ -1,4 +1,5 @@
-// Boot the recovered server code as far as it goes. No window, no sockets.
+// Boot the recovered server code as far as it goes. No window. The only socket
+// is the loopback listener, which opens when D3_SERVE_PORT is set.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include "full_files.hpp"
 #include "full_guest.hpp"
 #include "full_layouts.hpp"
+#include "full_link.hpp"
 #include "full_messages.hpp"
 #include "full_stubs.hpp"
 
@@ -269,6 +271,20 @@ bool boot(uint32 ticks) {
     if (elapsed < created + ticks) return fail("game time did not advance");
     const Population empty = population(game);
     if (!empty.worlds || !empty.scenes) return fail("the starting world is empty");
+    const int port = std::atoi(environment("D3_SERVE_PORT").c_str());
+    if (port) {
+        stage("serve");
+        describe_hero(environment("D3_HERO_NAME"), std::strtoul(environment("D3_HERO_CLASS").c_str(), nullptr, 0),
+                      environment("D3_HERO_FEMALE") == "1");
+        if (port < 1024 || port > 65535 || !listen_loopback(static_cast<unsigned short>(port)))
+            return fail("cannot listen on the loopback port");
+        std::printf("loopback: listening port=%d\n", port);
+        std::fflush(nullptr);
+        for (;;) {
+            pump_loopback();
+            pump_loading();
+        }
+    }
     // Alternate between a requested logout and a lost connection.
     const int visits = std::max(2, std::atoi(environment("D3_GUEST_VISITS").c_str()));
     for (int i = 0; i < visits; ++i)

@@ -40,4 +40,6 @@ private:
     std::string pending_;
 };
 
+// Call this before the first connection. A zero type means a barbarian.
+void describe_hero(const std::string& name, unsigned type, bool female);
 unsigned guest_hero_saves();  // How often the original save path stored the hero.
