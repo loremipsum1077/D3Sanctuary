@@ -5,6 +5,7 @@
 #include "connection.hpp"
 #include "proto.hpp"
 #include "websocket.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
@@ -691,6 +692,69 @@ int main() {
         }
         CHECK(saw_female);
         CHECK(digests.done());
+    }
+
+    // --- party, presence and matchmaking: each reply is followed by its push ---
+    {
+        Session session;
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        session.feed(reinterpret_cast<const uint8_t*>(upgrade.data()), upgrade.size());
+        auto call = [&](uint32_t service, uint32_t method, const std::vector<uint8_t>& body) {
+            Header header;
+            header.service_hash = service; header.method_id = method; header.token = 50;
+            auto frame = client_frame(ws::Binary, build_message(header, body));
+            auto reply = session.feed(frame.data(), frame.size());
+            std::vector<Message> messages;
+            ws::Frame result; size_t used = 0;
+            while (!reply.empty() && ws::decode(reply, result, used)) {
+                messages.push_back(parse_message(result.payload));
+                reply.erase(reply.begin(), reply.begin() + used);
+            }
+            return messages;
+        };
+        auto contains = [](const std::vector<uint8_t>& bytes, const std::string& text) {
+            return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
+        };
+        // The client's own request: private channel, listener object 4.
+        auto created = call(service_hash::kChannelOwner, 2, {0x1a, 0x02, 0x38, 0x03, 0x28, 0x04});
+        CHECK(created.size() == 2);
+        if (created.size() == 2) {
+            ProtoReader reply(created[0].body);
+            WireType type;
+            CHECK(reply.tag(type) == 1 && type == WireType::Varint); // required object id
+            CHECK(created[1].header.service_hash == service_hash::kChannelSubscriber);
+            CHECK(created[1].header.method_id == 1);
+            CHECK(created[1].header.object_id && *created[1].header.object_id == 4);
+            CHECK(contains(created[1].body, "default"));
+        }
+        const auto entity = make_game_account_id(1).serialize();
+        ProtoWriter subscribe;
+        subscribe.message_field(2, entity); subscribe.varint_field(3, 3);
+        CHECK(call(service_hash::kPresence, 1, subscribe.take()).size() == 1); // nothing stored yet
+        ProtoWriter key; key.varint_field(1, 0x4433); key.varint_field(2, 2); key.varint_field(3, 3);
+        ProtoWriter value; value.varint_field(3, 1);
+        ProtoWriter field; field.message_field(1, key.take()); field.message_field(2, value.take());
+        ProtoWriter operation; operation.message_field(1, field.take());
+        ProtoWriter update; update.message_field(1, entity); update.message_field(2, operation.take());
+        auto echoed = call(service_hash::kPresence, 3, update.take());
+        CHECK(echoed.size() == 2);
+        if (echoed.size() == 2) CHECK(echoed[1].header.object_id && *echoed[1].header.object_id == 3);
+
+        ProtoWriter blob; blob.bytes_field(5, std::vector<uint8_t>{'P', 'A', 'R', 'M'});
+        ProtoWriter attr; attr.string_field(1, "GameCreateParams"); attr.message_field(2, blob.take());
+        ProtoWriter creation; creation.message_field(1, attr.take());
+        ProtoWriter options; options.message_field(2, creation.take());
+        ProtoWriter queue; queue.message_field(1, options.take());
+        auto matched = call(service_hash::kGameRequest, 1, queue.take());
+        CHECK(matched.size() == 2);
+        if (matched.size() == 2) {
+            CHECK(matched[1].header.service_hash == service_hash::kGameRequestListener);
+            CHECK(matched[1].header.method_id == 5);
+            CHECK(contains(matched[1].body, "127.0.0.1") && contains(matched[1].body, "SGameId"));
+            CHECK(contains(matched[1].body, "PARM"));
+        }
     }
 
     if (failures == 0) std::printf("ALL BGS TRANSPORT TESTS PASSED\n");

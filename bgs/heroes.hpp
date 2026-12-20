@@ -89,8 +89,8 @@ private:
         out.message_field(7, {}); // visual equipment, no items
         out.varint_field(9, 0);  // last_played_act
         out.varint_field(10, 0); // highest_unlocked_act
-        out.fixed32_field(13, 0); // last_played_quest
-        out.varint_field(14, 0); // last_played_quest_step
+        out.fixed32_field(13, 87700); // last_played_quest: Act I opening quest
+        out.varint_field(14, 1); // last_played_quest_step: -1, not started (zigzag)
         out.varint_field(15, 0); // time_played
         return out.take();
     }

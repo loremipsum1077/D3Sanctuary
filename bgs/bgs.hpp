@@ -32,6 +32,12 @@ constexpr uint32_t kAuthServer = 0x0DECFC01; // bnet.protocol.authentication.Aut
 constexpr uint32_t kAuthClient = 0x71240E35; // bnet.protocol.authentication.AuthenticationClient
                                              // (the listener the server calls on the client)
 constexpr uint32_t kAccount = 0x62DA0891;    // bnet.protocol.account.AccountService
+constexpr uint32_t kPresence = 0xFA0796FF;          // bnet.protocol.presence.PresenceService
+constexpr uint32_t kChannelOwner = 0x060CA08D;      // bnet.protocol.channel.ChannelOwner
+constexpr uint32_t kChannel = 0xB732DB32;           // bnet.protocol.channel.Channel
+constexpr uint32_t kChannelSubscriber = 0xBF8C8094; // bnet.protocol.channel.ChannelSubscriber
+constexpr uint32_t kGameRequestListener = 0x45E59C4D; // bnet.protocol.matchmaking.GameRequestListener
+constexpr uint32_t kGameRequest = 0x8F56A4E9;       // bnet.protocol.matchmaking.GameRequest
 constexpr uint32_t kSession = 0x1E688C05;    // bnet.protocol.session.SessionService
 constexpr uint32_t kSessionListener = 0x7FE36B32; // bnet.protocol.session.SessionListener
 constexpr uint32_t kResources = 0xECBE75BA; // bnet.protocol.resources.ResourcesService
@@ -300,7 +306,7 @@ struct CreateSessionResponse {
 //   fixed32 id = 1; fixed32 program = 2; uint32 region = 3;  (all required)
 struct GameAccountHandle {
     uint32_t id = 0;
-    uint32_t program = 0; // four-char program code, e.g. 'D3' (0x00003344)
+    uint32_t program = 0; // four-char program code, e.g. 'D3' (0x00004433)
     uint32_t region = 1;
     std::vector<uint8_t> serialize() const {
         ProtoWriter w;
@@ -312,7 +318,7 @@ struct GameAccountHandle {
 };
 
 // Program code the Diablo III client identifies itself with ("D3").
-constexpr uint32_t kProgramD3 = 0x00003344; // 'D','3' little-endian
+constexpr uint32_t kProgramD3 = 0x00004433; // 'D3', as in the game account id
 
 // --- bgs.protocol.account.v1.GetAccountStateResponse { AccountState state = 1; } ---
 // AccountState has no required fields. We return one game account so the client

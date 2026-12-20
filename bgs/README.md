@@ -45,7 +45,11 @@ implementation; do not copy GPL/AGPL server code into it, and keep any generated
 ## Current client result
 
 On the guarded Windows 2.8.0.99920 client, a fictional account can create a hero.
-The server saves the hero and returns it at fresh login. Selecting that hero
-reaches the lobby, then the client reports party-state error 3008. The lobby and
-game-session requests are still unanswered, and this listener does not connect
-to the Switch-data game simulation. A game world cannot be entered yet.
+The server saves the hero and returns it at fresh login. Selecting that hero opens
+the lobby as party leader. Start Game gets a local match, and the client shows the
+loading screen and connects to `127.0.0.1:6665`.
+
+Nothing in this repository listens on that port yet. The client sends message 16
+(join Battle.net game) unencrypted: a four-byte big-endian length, then the same bit
+packing as the recovered `XEncoder`. After that it sends only keepalives (217).
+A game world cannot be entered until a server there speaks the PC message formats.

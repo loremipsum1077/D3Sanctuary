@@ -11,6 +11,7 @@
 #include "bgs.hpp"
 #include "heroes.hpp"
 #include "websocket.hpp"
+#include <map>
 #include <cstdint>
 #include <ctime>
 #include <functional>
@@ -206,6 +207,17 @@ private:
             return {};
         }
 
+        if (hash == service_hash::kPresence && (msg.header.method_id == 1 || msg.header.method_id == 3))
+            return handle_presence(msg);
+        if (hash == service_hash::kGameRequest && msg.header.method_id == 1)
+            return handle_queue_matchmaking(msg);
+        if (hash == service_hash::kGameRequest && msg.header.method_id == 3)
+            return ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        if (hash == service_hash::kChannelOwner && msg.header.method_id == 2)
+            return handle_create_channel(msg);
+        if (hash == service_hash::kChannel && msg.header.method_id >= 2 && msg.header.method_id <= 6)
+            return handle_channel_call(msg);
+
         char buf[96];
         std::snprintf(buf, sizeof(buf),
                       "unhandled call: service_hash=0x%08X method=%u token=%u (body %zu bytes)",
@@ -385,11 +397,20 @@ private:
             0x24,0xcc,0x8a,0xbf,0x51,0x45,0x57,0x67,
             0x13,0x1d,0x14,0x82,0xaf,0xe1,0xe4,0xd0
         };
+        const uint8_t rich_sha256[] = {
+            0x47,0x1f,0xdd,0xc0,0x22,0xed,0xec,0x3c,
+            0xa3,0xba,0x0b,0x21,0xca,0x03,0xe5,0x2b,
+            0xf5,0x7e,0x33,0x9b,0x2e,0xae,0xa1,0x8c,
+            0x77,0x4c,0xbb,0x26,0x58,0x1a,0x46,0x21
+        };
+        const bool rich = usage == 0x72707273; // 'rprs', the status text table (XML)
+        const auto *hash = rich ? rich_sha256 : empty_sha256;
         ProtoWriter handle;
         handle.fixed32_field(1, 1);
         handle.fixed32_field(2, usage);
-        handle.bytes_field(3, std::vector<uint8_t>(empty_sha256, empty_sha256 + sizeof(empty_sha256)));
-        handle.string_field(4, "http://127.0.0.1:40100/resource/empty-wordfilters");
+        handle.bytes_field(3, std::vector<uint8_t>(hash, hash + 32));
+        handle.string_field(4, rich ? "http://127.0.0.1:40100/resource/rich-presence"
+                                    : "http://127.0.0.1:40100/resource/empty-wordfilters");
         log("ResourcesService.GetContentHandle -> local synthetic resource");
         return ws::encode(ws::Binary, build_response(msg.header, handle.take(), 0));
     }
@@ -417,6 +438,257 @@ private:
         return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
     }
 
+    // Channel ids pack kind 6, a 24-bit type and the host epoch into the high half,
+    // and the host label and channel number into the low half. The client unpacks
+    // them and rejects the channel (error 1) when a part is missing.
+    static constexpr uint32_t kPartyType = 1, kPartyEpoch = 1, kPartyLabel = 1, kPartyNumber = 1;
+    static EntityId party_channel_id() {
+        return EntityId{(6ULL << 56) | (uint64_t(kPartyType) << 32) | kPartyEpoch,
+                        (uint64_t(kPartyLabel) << 32) | kPartyNumber};
+    }
+    static std::vector<uint8_t> party_channel_id_parts() {
+        ProtoWriter host;
+        host.varint_field(1, kPartyLabel);
+        host.varint_field(2, kPartyEpoch);
+        ProtoWriter id;
+        id.varint_field(1, kPartyType);
+        id.message_field(2, host.take());
+        id.fixed32_field(3, kPartyNumber);
+        return id.take();
+    }
+
+    static std::vector<uint8_t> party_member(const std::vector<uint8_t> &state) {
+        ProtoWriter identity;
+        identity.message_field(1, make_account_id(1).serialize());
+        identity.message_field(2, make_game_account_id(1).serialize());
+        ProtoWriter member;
+        member.message_field(1, identity.take());
+        member.message_field(2, state);
+        return member.take();
+    }
+
+    // A server call addressed to the channel object the client registered.
+    std::vector<uint8_t> channel_push(uint32_t method, const std::vector<uint8_t> &body) {
+        return channel_push(method, body, channel_listener_);
+    }
+    std::vector<uint8_t> channel_push(uint32_t method, const std::vector<uint8_t> &body, uint64_t object) {
+        Header h;
+        h.service_id = 0;
+        h.method_id = method;
+        h.token = server_token_;
+        h.object_id = object;
+        h.service_hash = service_hash::kChannelSubscriber;
+        server_token_ += 2;
+        return ws::encode(ws::Binary, build_message(h, body));
+    }
+
+    // PresenceService.Subscribe and Update. Presence reaches a subscriber as a
+    // ChannelSubscriber notification whose channel state carries extension 101.
+    // This server has one player, so every field comes from that player.
+    std::vector<uint8_t> handle_presence(const Message &msg) {
+        const bool subscribe = msg.header.method_id == 1;
+        std::vector<uint8_t> entity;
+        uint64_t object = 0;
+        std::vector<std::vector<uint8_t>> changed;
+        ProtoReader in(msg.body);
+        while (!in.done()) {
+            WireType type;
+            auto field = in.tag(type);
+            if (field == (subscribe ? 2u : 1u) && type == WireType::Bytes) {
+                auto s = in.str();
+                entity.assign(s.begin(), s.end());
+            } else if (subscribe && field == 3 && type == WireType::Varint) {
+                object = in.varint();
+            } else if (!subscribe && field == 2 && type == WireType::Bytes) {
+                auto s = in.str();
+                changed.emplace_back(s.begin(), s.end());
+            } else in.skip(type);
+        }
+        auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        auto &stored = presence_[entity];
+        if (subscribe) {
+            presence_listeners_[object] = entity;
+            for (const auto &item : stored) changed.push_back(item.second);
+            log("PresenceService.Subscribe -> NoData, " + std::to_string(changed.size()) + " stored field(s)");
+        } else {
+            for (const auto &op : changed) stored[presence_key(op)] = op;
+            log("PresenceService.Update -> NoData + notify");
+        }
+        if (changed.empty()) return out;
+        ProtoWriter presence;
+        presence.message_field(1, entity);
+        for (const auto &op : changed) presence.message_field(2, op);
+        ProtoWriter state;
+        state.message_field(101, presence.take());
+        const auto state_bytes = state.take();
+        for (const auto &listener : presence_listeners_) {
+            if (listener.second != entity || (subscribe && listener.first != object)) continue;
+            ProtoWriter note;
+            note.message_field(subscribe ? 3 : 2, state_bytes);
+            auto push = channel_push(subscribe ? 1 : 6, note.take(), listener.first);
+            out.insert(out.end(), push.begin(), push.end());
+        }
+        return out;
+    }
+
+    // FieldOperation { Field field = 1 { FieldKey key = 1 } }
+    static std::string presence_key(const std::vector<uint8_t> &op) {
+        std::string inner(op.begin(), op.end());
+        for (int depth = 0; depth < 2; ++depth) {
+            std::vector<uint8_t> bytes(inner.begin(), inner.end());
+            ProtoReader in(bytes);
+            inner.clear();
+            while (!in.done()) {
+                WireType type;
+                if (in.tag(type) == 1 && type == WireType::Bytes) { inner = in.str(); break; }
+                in.skip(type);
+            }
+        }
+        return inner;
+    }
+
+    // Value of the first length-delimited field `wanted` in `bytes`.
+    static std::vector<uint8_t> child(const std::vector<uint8_t> &bytes, uint32_t wanted) {
+        ProtoReader in(bytes);
+        while (!in.done()) {
+            WireType type;
+            if (in.tag(type) == wanted && type == WireType::Bytes) {
+                auto s = in.str();
+                return std::vector<uint8_t>(s.begin(), s.end());
+            }
+            in.skip(type);
+        }
+        return {};
+    }
+
+    // bgs.protocol.v2.Attribute { name = 1; Variant value = 2 }
+    static std::vector<uint8_t> attribute(const std::string &name, uint32_t variant_field,
+                                          uint64_t number, const std::vector<uint8_t> &blob = {}) {
+        ProtoWriter value;
+        if (variant_field == 5) value.bytes_field(5, blob);
+        else value.varint_field(variant_field, number);
+        ProtoWriter out;
+        out.string_field(1, name);
+        out.message_field(2, value.take());
+        return out.take();
+    }
+
+    // GameRequest.QueueMatchmaking: hand back a request id, then report at once
+    // that the game is ready at the local game server.
+    std::vector<uint8_t> handle_queue_matchmaking(const Message &msg) {
+        log("GameRequest.QueueMatchmaking -> request id + OnMatchmakingResult");
+        std::vector<uint8_t> params;
+        const auto creation = child(child(msg.body, 1), 2);
+        ProtoReader in(creation);
+        while (!in.done()) {
+            WireType type;
+            if (in.tag(type) != 1 || type != WireType::Bytes) { in.skip(type); continue; }
+            auto s = in.str();
+            std::vector<uint8_t> attr(s.begin(), s.end());
+            const auto name = child(attr, 1);
+            if (std::string(name.begin(), name.end()) == "GameCreateParams")
+                params = child(child(attr, 2), 5);
+        }
+        ProtoWriter id;
+        id.fixed64_field(1, 1);
+        const auto request_id = id.take();
+        ProtoWriter resp;
+        resp.message_field(1, request_id);
+        auto out = ws::encode(ws::Binary, build_response(msg.header, resp.take(), 0));
+
+        ProtoWriter address;
+        address.string_field(1, "127.0.0.1");
+        address.varint_field(2, kGameServerPort);
+        ProtoWriter connect;
+        connect.message_field(1, address.take());
+        connect.message_field(2, attribute("SGameId", 2, 1));
+        connect.message_field(2, attribute("GameCreateParams", 5, 0, params));
+        connect.message_field(2, attribute("Token", 5, 0, std::vector<uint8_t>(16, 0x5a)));
+        ProtoWriter game;
+        game.fixed32_field(3, 1);
+        game.fixed64_field(4, 1);
+        game.fixed64_field(5, 1);
+        ProtoWriter result;
+        result.message_field(1, request_id);
+        result.varint_field(2, 0);
+        result.message_field(3, connect.take());
+        result.message_field(4, game.take());
+        auto push = ws::encode(ws::Binary, build_request(service_hash::kGameRequestListener, 5,
+                                                         server_token_, result.take()));
+        server_token_ += 2;
+        out.insert(out.end(), push.begin(), push.end());
+        return out;
+    }
+
+    // ChannelOwner.CreateChannel: object_id is required in the response, so an
+    // empty reply fails to parse on the client (error 3008). Then report the join.
+    std::vector<uint8_t> handle_create_channel(const Message &msg) {
+        std::vector<uint8_t> state;
+        ProtoReader in(msg.body);
+        while (!in.done()) {
+            WireType type;
+            auto field = in.tag(type);
+            if (field == 3 && type == WireType::Bytes) {
+                auto s = in.str();
+                state.assign(s.begin(), s.end());
+            } else if (field == 5 && type == WireType::Varint) {
+                channel_listener_ = in.varint();
+            } else in.skip(type);
+        }
+        log("ChannelOwner.CreateChannel -> CreateChannelResponse + OnJoin");
+        ProtoWriter resp;
+        resp.varint_field(1, kPartyChannelObject);
+        resp.message_field(2, party_channel_id().serialize());
+        auto out = ws::encode(ws::Binary, build_response(msg.header, resp.take(), 0));
+        ProtoWriter leader;
+        leader.varint_field(2, 2); // party leader role
+        auto self = party_member(leader.take());
+        ProtoWriter join;
+        join.message_field(1, self);
+        join.message_field(2, self);
+        // The request leaves the channel type to the server. The client only treats
+        // a channel whose type is stated as "default" as a party.
+        ProtoWriter defaults;
+        defaults.string_field(10, "default");
+        defaults.fixed32_field(11, 0x4433); // 'D3'
+        auto filled = defaults.take();
+        state.insert(state.begin(), filled.begin(), filled.end());
+        join.message_field(3, state);
+        join.message_field(4, party_channel_id_parts());
+        auto push = channel_push(1, join.take());
+        out.insert(out.end(), push.begin(), push.end());
+        return out;
+    }
+
+    // Channel calls: acknowledge, then echo state changes to the only member.
+    std::vector<uint8_t> handle_channel_call(const Message &msg) {
+        const auto method = msg.header.method_id;
+        log("Channel method " + std::to_string(method) + " -> NoData");
+        auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
+        if (method != 4 && method != 5) return out;
+        // Both requests carry state_change in field 2, as do the notifications.
+        ProtoWriter note;
+        note.message_field(1, make_game_account_id(1).serialize());
+        ProtoReader in(msg.body);
+        while (!in.done()) {
+            WireType type;
+            auto field = in.tag(type);
+            if (field == 2 && type == WireType::Bytes) {
+                auto s = in.str();
+                note.message_field(2, std::vector<uint8_t>(s.begin(), s.end()));
+            } else in.skip(type);
+        }
+        note.message_field(method == 4 ? 3 : 4, party_channel_id_parts());
+        auto push = channel_push(method == 4 ? 6 : 7, note.take());
+        out.insert(out.end(), push.begin(), push.end());
+        return out;
+    }
+
+    static constexpr uint64_t kPartyChannelObject = 1;
+    static constexpr uint32_t kGameServerPort = 6665;
+    uint64_t channel_listener_ = 0;
+    std::map<std::vector<uint8_t>, std::map<std::string, std::vector<uint8_t>>> presence_;
+    std::map<uint64_t, std::vector<uint8_t>> presence_listeners_;
     HeroStore local_heroes_;
     HeroStore* heroes_;
     std::vector<uint8_t> in_;
