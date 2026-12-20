@@ -191,9 +191,11 @@ static void sharing() {
     login.join();
     game.join();
     CHECK(errors == 0);
-    Saves saves(root);
-    CHECK(saves.heroes(account).size() == 9);
-    CHECK(saves.account_save(account, false) == "ACCOUNT50");
+    {
+        Saves saves(root);  // Closed before the folder is removed, as Windows requires.
+        CHECK(saves.heroes(account).size() == 9);
+        CHECK(saves.account_save(account, false) == "ACCOUNT50");
+    }
     fs::remove_all(root);
 }
 

@@ -22,8 +22,8 @@ this tree.
 1. **Tell the truth in the docs.** One [status file per area](status/README.md), this short plan, and the bring-up
    history in [HYBRID](HYBRID.md). *Done.*
 2. **SQLite saves.** `auth.db` and `characters.db` built from SQL in git, with a versioned updater, shared safely by
-   the login server and the game server, and consistent backups ([DATABASES](DATABASES.md)). *Done, pending the
-   first in-game check on the test PC.*
+   the login server and the game server, and consistent backups ([DATABASES](DATABASES.md)). *Done, checked in game
+   on the test PC.*
 3. **One way to start everything.** A `d3sanctuary play` command that starts the TLS front, login server, game
    server and gateway in order, waits for each, starts the guarded client and stops everything when it exits.
    Port base and session options, JSON events for TownPortal, a `logs/` folder and a redacted bug report. Refuse any

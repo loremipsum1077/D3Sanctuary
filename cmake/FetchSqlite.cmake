@@ -9,7 +9,7 @@
 #                      (prints the folder that holds sqlite3.c)
 set(SANCTUARY_SQLITE_VERSION 3.55.0)
 set(SANCTUARY_SQLITE_URL "https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip")
-set(SANCTUARY_SQLITE_SHA3_256 "@SQLITE_SHA3_256@")
+set(SANCTUARY_SQLITE_SHA3_256 "d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214")
 
 function(sanctuary_fetch_sqlite dest result)
   set(folder "${dest}/sqlite-amalgamation-3550000")
