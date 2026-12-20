@@ -17,11 +17,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 using Socket = SOCKET;
@@ -75,13 +78,34 @@ int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     unsigned short port = 1119;
     if (argc > 1) port = static_cast<unsigned short>(std::atoi(argv[1]));
-    const char* hero_path = std::getenv("BGS_HERO_STORE");
-    if (hero_path && *hero_path && !std::filesystem::path(hero_path).is_absolute()) {
-        std::fprintf(stderr, "BGS_HERO_STORE must be an absolute scratch path\n");
+    // Heroes are saved in D3_DATA_DIR (auth.db and characters.db). Without it
+    // they live in memory and are gone when the server stops.
+    const char* data_dir = std::getenv("D3_DATA_DIR");
+    std::filesystem::path saves_dir;
+    if (data_dir && *data_dir) {
+        saves_dir = std::filesystem::u8path(data_dir);
+        if (!saves_dir.is_absolute()) {
+            std::fprintf(stderr, "D3_DATA_DIR must be an absolute path\n");
+            return 1;
+        }
+    }
+    std::unique_ptr<sanctuary::storage::InUse> in_use;
+    std::unique_ptr<bgs::HeroStore> store;
+    try {
+        if (!saves_dir.empty()) {
+            std::filesystem::create_directories(saves_dir);
+            in_use = std::make_unique<sanctuary::storage::InUse>(saves_dir, "login");
+            if (!in_use->owned()) {
+                std::fprintf(stderr, "another login server or a restore is using the saves\n");
+                return 1;
+            }
+        }
+        store = std::make_unique<bgs::HeroStore>(saves_dir);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "cannot open the saves: %s\n", error.what());
         return 1;
     }
-    bgs::HeroStore heroes(hero_path && *hero_path ? std::filesystem::path(hero_path)
-                                                : std::filesystem::path{});
+    bgs::HeroStore& heroes = *store;
 
 #ifdef _WIN32
     WSADATA wsa;

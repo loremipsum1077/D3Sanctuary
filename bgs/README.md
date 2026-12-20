@@ -21,15 +21,19 @@ This directory implements that transport with no external dependencies:
 - `connection.hpp` — per-connection state machine (upgrade → RPC), including
   local authentication, initial login data, hero creation, and hero listing.
   Socket- and TLS-independent, so it is unit-tested with synthetic bytes.
-- `heroes.hpp` — a small local hero store and the PC client's create/list
-  message encoding. Set `BGS_HERO_STORE` to an absolute scratch file path to
-  persist heroes across server restarts; without it heroes live in memory.
+- `heroes.hpp` — the local account's heroes and the PC client's create/list
+  message encoding. Set `D3_DATA_DIR` to an absolute folder in private storage
+  to keep accounts and heroes in its `auth.db` and `characters.db`
+  ([databases](../docs/DATABASES.md)); without it heroes live in memory.
 - `bgs_server.cpp` — a loopback TCP listener with a session per connection.
 - `test_bgs.cpp` and `test_resources.py` — synthetic protocol and resource tests.
 
 ## Build and test
 
     cmake -S . -B build && cmake --build build && ctest --test-dir build
+
+The first configure downloads SQLite into the build folder (see the
+[databases](../docs/DATABASES.md#sqlite-itself)).
 
 ## TLS
 

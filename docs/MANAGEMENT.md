@@ -1,10 +1,10 @@
 # D3Sanctuary management CLI v1
 
-D3TownPortal can launch this executable directly and consume standard output. This build supports process supervision and a separate in-memory simulation. It has no worker, game listener, profiles or saves. Keep Play disabled. A future worker must confirm world readiness separately from process health.
+D3TownPortal can launch this executable directly and consume standard output. This build supports process supervision, a separate in-memory simulation, and backups of the saves that the login server and the game server keep in the same data folder ([databases](DATABASES.md)). It does not start the game servers yet. Keep Play disabled. A future worker must confirm world readiness separately from process health.
 
 ## Build and test
 
-Use CMake 3.20 or newer with a C++17 compiler. Tests use Python 3. Set `-DBUILD_TESTING=OFF` to build without Python.
+Use CMake 3.20 or newer with a C++17 compiler. Tests use Python 3. Set `-DBUILD_TESTING=OFF` to build without Python. The first configure downloads SQLite from sqlite.org into the build folder. Without internet access, pass `-DSANCTUARY_SQLITE_DIR=<folder with sqlite3.c and sqlite3.h>`.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -100,20 +100,21 @@ Pass arguments individually. Read newline-delimited JSON continuously. Each shor
 | Command | Behavior |
 |---|---|
 | setup | Creates the directory and management-v1 marker. Safe to repeat. Returns `configured`. |
-| doctor | Checks setup and process health. The top-level `nativeData` flag identifies a combined build. Of the runtime capabilities, only synthetic is implemented. |
+| doctor | Checks setup and process health. The top-level `nativeData` flag identifies a combined build. Of the runtime capabilities, synthetic and saves (backup and restore) are implemented. |
 | data | Opens the catalog. Use either `--validate` for coverage or `--record KEY` for a single lookup. |
 | start --synthetic | Runs one foreground heartbeat loop per directory. No child processes or network traffic. |
 | status | Reports `stopped` when the OS lock is free. Otherwise checks for a heartbeat within three seconds. |
 | stop | Requests shutdown through a local file and waits up to about 2.5 seconds for lock release. Succeeds if already stopped. |
-| backup, restore | Reserved until versioned saves exist. Both fail without performing save operations. |
+| backup | Copies `auth.db` and `characters.db` into `backups/<UTC time>/` with SQLite's online backup, safe while the servers run. Returns `backed_up` and the folder name in `backup`. |
+| restore --backup NAME | Checks the backup, keeps the current saves in `backups/<UTC time>-before-restore/`, then replaces them. Refuses with `saves_in_use` while a login or game server has them open. Returns `restored`. |
 
 | Exit | Codes |
 |---|---|
-| 0 | simulation_complete, configured, started (event), running, stopped, data_ready, record_loaded |
+| 0 | simulation_complete, configured, started (event), running, stopped, data_ready, record_loaded, backed_up, restored |
 | 2 | invalid_arguments |
-| 3 | setup_required, runtime_unavailable (plain start), saves_unavailable, data_unprepared, indexed_only, record_missing |
-| 4 | busy, already_running, heartbeat_stale, stop_timeout |
-| 5 | storage_error, invalid_provider, record_unreadable, data_setup_failed |
+| 3 | setup_required, runtime_unavailable (plain start), saves_unavailable (no saves to back up), backup_missing, data_unprepared, indexed_only, record_missing |
+| 4 | busy, already_running, heartbeat_stale, stop_timeout, saves_in_use |
+| 5 | storage_error, invalid_provider, record_unreadable, data_setup_failed, backup_invalid |
 | 6 | scene_failed, spawn_failed, schedule_failed, movement_failed, simulation_failed, shutdown_failed |
 
 Retry `busy` after the current command completes. After a timeout, check status again. Never delete lock files to force a restart. OS ownership ends on process exit, and the next start clears any abandoned stop request. The files are internal implementation details. Use the CLI for all control operations.

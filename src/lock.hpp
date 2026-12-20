@@ -2,7 +2,12 @@
 #include <filesystem>
 #include <stdexcept>
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN  // Leaves out winsock.h, so winsock2.h can follow.
+#endif
 #include <windows.h>
 #else
 #include <cerrno>

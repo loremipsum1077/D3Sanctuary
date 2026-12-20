@@ -1,0 +1,253 @@
+// Synthetic tests for the SQLite saves. Fictional heroes only.
+#include "storage/storage.hpp"
+#include <atomic>
+#include <cstdio>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace sanctuary::storage;
+
+static int failures = 0;
+#define CHECK(cond)                                                     \
+    do {                                                                \
+        if (!(cond)) {                                                  \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                 \
+        }                                                               \
+    } while (0)
+
+template <typename F>
+static bool throws(F&& f) {
+    try {
+        f();
+    } catch (const std::exception&) {
+        return true;
+    }
+    return false;
+}
+
+static fs::path scratch() {
+    auto root = fs::temp_directory_path() / ("d3-storage-test-" + std::to_string(std::random_device{}()));
+    fs::create_directories(root);
+    return root;
+}
+
+static Hero hero(int64_t account, const std::string& name, bool hardcore = false) {
+    Hero h;
+    h.account = account;
+    h.name = name;
+    h.class_gbid = 0x4fb91ee2;
+    h.hardcore = hardcore;
+    return h;
+}
+
+// A saved hero whose digest (field 2) holds a level (field 5, zigzag).
+static std::string progress(int level, const std::string& tag = "") {
+    std::string digest;
+    digest += static_cast<char>(5 << 3);
+    digest += static_cast<char>(level * 2);
+    std::string out;
+    out += static_cast<char>((1 << 3) | 2);
+    out += static_cast<char>(tag.size());
+    out += tag;
+    out += static_cast<char>((2 << 3) | 2);
+    out += static_cast<char>(digest.size());
+    out += digest;
+    return out;
+}
+
+static int64_t count(Database& db, const char* sql) {
+    Statement query(db.get(), sql);
+    return query.step() ? query.integer(0) : -1;
+}
+
+static void updater() {
+    const auto root = scratch();
+    const auto path = database_path(root, "characters");
+    {
+        Database db(path);
+        update(db, "characters");
+        int64_t files = 0;
+        for (const auto& file : sql_files) files += std::string("characters") == file.database;
+        CHECK(count(db, "SELECT count(*) FROM updates") == files);
+        CHECK(count(db, "SELECT count(*) FROM heroes") == 0);
+        update(db, "characters");  // Nothing new runs a second time.
+        CHECK(count(db, "SELECT count(*) FROM updates") == files);
+    }
+    {
+        // A recorded file whose text changed stops the server.
+        Database db(path);
+        db.exec("UPDATE updates SET hash = 'changed' WHERE name = 'base/characters/heroes.sql'");
+        CHECK(throws([&] { update(db, "characters"); }));
+    }
+    {
+        // The same text under a name that no longer exists is a rename, not a new update.
+        Database db(path);
+        std::string hash;
+        for (const auto& file : sql_files)
+            if (std::string(file.name) == "base/characters/heroes.sql") hash = file.hash;
+        Statement fix(db.get(), "UPDATE updates SET hash = ?, name = 'updates/pending_characters/old.sql', "
+                                "state = 'PENDING' WHERE name = 'base/characters/heroes.sql'");
+        fix.bind(1, hash).run();
+        update(db, "characters");  // Would fail if it ran CREATE TABLE heroes again.
+        CHECK(count(db, "SELECT count(*) FROM updates WHERE name = 'base/characters/heroes.sql' AND state = 'BASE'") == 1);
+        CHECK(count(db, "SELECT count(*) FROM updates WHERE name LIKE '%old.sql'") == 0);
+    }
+    {
+        // A failed file is rolled back and stops the caller.
+        Database db(fs::path{});
+        db.exec("CREATE TABLE heroes (id INTEGER)");
+        CHECK(throws([&] { update(db, "characters"); }));
+        CHECK(count(db, "SELECT count(*) FROM updates WHERE name = 'base/characters/heroes.sql'") == 0);
+    }
+    fs::remove_all(root);
+}
+
+static void heroes() {
+    const auto root = scratch();
+    int64_t account = 0, first = 0;
+    {
+        Saves saves(root);
+        account = saves.local_account();
+        CHECK(account == saves.local_account());
+        first = saves.create_hero(hero(account, "Aldric"));
+        CHECK(first == 1);
+        CHECK(throws([&] { saves.create_hero(hero(account, "Aldric")); }));
+        CHECK(saves.create_hero(hero(account + 1, "Aldric")) == 2);  // Names are per account.
+        for (int i = 0; i < 9; ++i) saves.create_hero(hero(account, "Hero" + std::to_string(i)));
+        CHECK(saves.heroes(account).size() == Saves::kHeroLimit);
+        CHECK(throws([&] { saves.create_hero(hero(account, "Eleventh")); }));
+        CHECK(saves.heroes(account)[0].name == "Aldric");
+        CHECK(saves.heroes(account)[0].progress.empty());
+        CHECK(!saves.heroes(account)[0].last_played);
+    }
+    {
+        Saves saves(root);  // Everything is still there after reopening.
+        CHECK(saves.local_account() == account);
+        CHECK(saves.heroes(account).size() == Saves::kHeroLimit);
+        CHECK(throws([&] { saves.save_progress(999, progress(3), "A"); }));
+        CHECK(throws([&] { saves.save_progress(first, "", "A"); }));
+        saves.save_progress(first, progress(7, "x"), "NORMAL");
+        const auto stored = saves.hero(first);
+        CHECK(stored && stored->level == 7 && stored->progress == progress(7, "x") && stored->last_played);
+        CHECK(saves.account_save(account, false) == "NORMAL");
+        CHECK(saves.account_save(account, true).empty());
+        saves.save_progress(first, "\x12\x7f", "NORMAL2");  // An unreadable digest keeps the level.
+        CHECK(saves.hero(first)->level == 7);
+        CHECK(saves.account_save(account, false) == "NORMAL2");
+        const auto hardcore = saves.create_hero(hero(account + 1, "Cain", true));
+        saves.save_progress(hardcore, progress(2), "HARDCORE");
+        CHECK(saves.account_save(account + 1, true) == "HARDCORE");
+        CHECK(saves.account_save(account, false) == "NORMAL2");
+    }
+    {
+        // An interrupted write leaves nothing behind.
+        {
+            Database db(database_path(root, "characters"));
+            db.exec("BEGIN IMMEDIATE");
+            db.exec("UPDATE heroes SET name = 'Broken' WHERE id = 1");
+        }  // Closed without a commit, as after a crash.
+        Saves saves(root);
+        CHECK(saves.hero(first)->name == "Aldric");
+    }
+    CHECK(saved_level(progress(12)) == 12);
+    CHECK(!saved_level(""));
+    CHECK(!saved_level("\x12\x05\x28"));
+    fs::remove_all(root);
+}
+
+// Two servers share the files: the login server creates heroes while the game
+// server saves progress.
+static void sharing() {
+    const auto root = scratch();
+    int64_t account = 0, saved = 0;
+    {
+        Saves setup(root);
+        account = setup.local_account();
+        saved = setup.create_hero(hero(account, "Shared"));
+    }
+    std::atomic<int> errors{0};
+    std::thread login([&] {
+        try {
+            Saves saves(root);
+            for (int i = 0; i < 8; ++i) saves.create_hero(hero(account, "Login" + std::to_string(i)));
+        } catch (const std::exception& error) {
+            std::printf("login: %s\n", error.what());
+            ++errors;
+        }
+    });
+    std::thread game([&] {
+        try {
+            Saves saves(root);
+            for (int i = 1; i <= 50; ++i) saves.save_progress(saved, progress(i % 60 + 1), "ACCOUNT" + std::to_string(i));
+        } catch (const std::exception& error) {
+            std::printf("game: %s\n", error.what());
+            ++errors;
+        }
+    });
+    login.join();
+    game.join();
+    CHECK(errors == 0);
+    Saves saves(root);
+    CHECK(saves.heroes(account).size() == 9);
+    CHECK(saves.account_save(account, false) == "ACCOUNT50");
+    fs::remove_all(root);
+}
+
+static void backups() {
+    const auto root = scratch();
+    CHECK(!has_saves(root));
+    CHECK(!in_use(root));
+    int64_t account = 0, id = 0;
+    {
+        Saves saves(root);
+        account = saves.local_account();
+        id = saves.create_hero(hero(account, "Before"));
+        saves.save_progress(id, progress(4), "OLD");
+        // A backup is consistent while a server has the files open.
+        backup_saves(root, root / "backups" / "one");
+        saves.save_progress(id, progress(9), "NEW");
+        saves.create_hero(hero(account, "After"));
+    }
+    CHECK(has_saves(root / "backups" / "one"));
+    {
+        InUse server(root, "game");
+        CHECK(server.owned());
+        CHECK(in_use(root));
+        CHECK(!InUse(root, "game").owned());
+    }
+    CHECK(!in_use(root));
+    restore_saves(root / "backups" / "one", root);
+    {
+        Saves saves(root);
+        CHECK(saves.heroes(account).size() == 1);
+        CHECK(saves.hero(id)->level == 4);
+        CHECK(saves.account_save(account, false) == "OLD");
+    }
+    fs::create_directories(root / "backups" / "broken");
+    {
+        std::FILE* file = std::fopen((root / "backups" / "broken" / "characters.db").string().c_str(), "wb");
+        std::fputs("not a database", file);
+        std::fclose(file);
+    }
+    CHECK(throws([&] { restore_saves(root / "backups" / "broken", root); }));
+    CHECK(throws([&] { restore_saves(root / "backups" / "missing", root); }));
+    CHECK(Saves(root).heroes(account).size() == 1);
+    fs::remove_all(root);
+}
+
+int main() {
+    updater();
+    heroes();
+    sharing();
+    backups();
+    if (failures) {
+        std::printf("%d storage check(s) failed\n", failures);
+        return 1;
+    }
+    std::puts("storage: all checks passed");
+    return 0;
+}

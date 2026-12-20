@@ -581,12 +581,11 @@ int main() {
         CHECK(note.find("0xDEADBEEF") != std::string::npos);
     }
 
-    // --- a created hero survives reopening the private store and has a digest ---
+    // --- a created hero survives reopening the saves and has a digest ---
     {
         auto root = std::filesystem::temp_directory_path() /
             ("d3-hero-test-" + std::to_string(std::random_device{}()));
         std::filesystem::create_directory(root);
-        auto path = root / "heroes.d3h";
         ProtoWriter request;
         request.string_field(1, "Aldric");
         request.fixed32_field(2, 0x4fb91ee2);
@@ -594,13 +593,15 @@ int main() {
         request.varint_field(4, 1);
         request.varint_field(5, 0);
         {
-            HeroStore store(path);
+            HeroStore store(root);
             CHECK(store.create(request.data()) == 1);
             CHECK(store.list().size() == 1);
             CHECK(!store.digest_list().empty());
         }
+        CHECK(std::filesystem::is_regular_file(root / "auth.db"));
+        CHECK(std::filesystem::is_regular_file(root / "characters.db"));
         {
-            HeroStore store(path);
+            HeroStore store(root);
             CHECK(store.list().size() == 1);
             CHECK(store.list()[0].name == "Aldric");
             CHECK(store.list()[0].gbid_class == 0x4fb91ee2);
@@ -618,26 +619,28 @@ int main() {
             second.varint_field(5, 0);
             CHECK(store.create(second.data()) == 2);
         }
-        CHECK(HeroStore(path).list().size() == 2);
+        CHECK(HeroStore(root).list().size() == 2);
 
         // The list shows the digest of a saved hero, and survives a damaged save.
         auto text = [&] {
-            const auto data = HeroStore(path).digest_list();
+            const auto data = HeroStore(root).digest_list();
             return std::string(data.begin(), data.end());
         };
-        CHECK(read_save(hero_save_path(path, 1)).empty());
         ProtoWriter progress;
         progress.varint_field(1, 905);
         progress.string_field(2, "SAVED-DIGEST");
         const auto& saved = progress.data();
-        write_save(hero_save_path(path, 1), std::string(saved.begin(), saved.end()));
+        {
+            HeroStore store(root);
+            store.saves().save_progress(1, std::string(saved.begin(), saved.end()), "ACCOUNT");
+            CHECK(store.saves().account_save(store.saves().local_account(), false) == "ACCOUNT");
+            CHECK(store.saves().account_save(store.saves().local_account(), true).empty());
+        }
         CHECK(text().find("SAVED-DIGEST") != std::string::npos);
         CHECK(text().find("Bryn") != std::string::npos);
         CHECK(text().find("Aldric") == std::string::npos);
-        write_save(hero_save_path(path, 1), "\x12\x7f");
+        HeroStore(root).saves().save_progress(1, "\x12\x7f", "ACCOUNT");
         CHECK(text().find("Aldric") != std::string::npos);
-        CHECK(read_save(hero_save_path(path, 1).string() + ".old").size() == saved.size());
-        CHECK(account_save_path(path, true) != account_save_path(path, false));
         std::filesystem::remove_all(root);
     }
 

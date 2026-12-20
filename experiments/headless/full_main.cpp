@@ -23,6 +23,7 @@
 #include "X/Sigma/Sigma.h"
 #include "full_files.hpp"
 #include "full_guest.hpp"
+#include "full_heroes.hpp"
 #include "full_layouts.hpp"
 #include "full_link.hpp"
 #include "full_messages.hpp"
@@ -265,7 +266,8 @@ void save_players(SGameID game) {
 // Each client gets a new game, which resumes where its hero stopped.
 bool serve(int port, const std::string& store) {
     stage("serve");
-    if (store.empty()) return fail("set D3_HERO_STORE to the login server's hero store");
+    if (store.empty()) return fail("set D3_DATA_DIR to the folder of the saves, as for the login server");
+    if (!open_saves(store)) return fail("cannot open the saves");
     if (port < 1024 || port > 65535 || !listen_loopback(static_cast<unsigned short>(port)))
         return fail("cannot listen on the loopback port");
     std::printf("loopback: listening port=%d\n", port);
@@ -342,7 +344,7 @@ bool boot(uint32 ticks) {
     SNetworkStart();
     if (!SNetworkIsRunning()) return fail("listener did not start");
     const int port = std::atoi(environment("D3_SERVE_PORT").c_str());
-    if (port) return serve(port, environment("D3_HERO_STORE"));
+    if (port) return serve(port, environment("D3_DATA_DIR"));
     SGameID game;
     if (!start_game(game, 1, ticks)) return false;
     // Alternate between a requested logout and a lost connection.

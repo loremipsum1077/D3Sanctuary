@@ -32,7 +32,11 @@ The server is early, but the start of the campaign is playable with the PC clien
 - **Combat and loot:** fighting with the hero's own skills, experience and levelling, monster kills, gold and magic item drops, picking up and equipping items.
 - **NPCs:** buying and selling with vendors, and the healer.
 
-Not tested yet: crafting, the stash, areas past the Old Tristram Road, and more than one player. Known gaps are listed in [PC compatibility](docs/PC-COMPATIBILITY.md#playing-with-the-pc-client).
+Not tested yet: crafting, the stash, areas past the Old Tristram Road, and more than one player. The [status](docs/status/README.md) lists what works in each area, and known gaps are in [PC compatibility](docs/PC-COMPATIBILITY.md#playing-with-the-pc-client).
+
+Accounts and heroes are saved in SQLite databases in the server's data folder, built from SQL kept in this repository, with consistent backups. See [databases](docs/DATABASES.md).
+
+Only the Windows client 2.8.0.99920 with the Switch 2.7.7 data is supported.
 
 ## Development
 

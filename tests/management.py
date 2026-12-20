@@ -26,7 +26,7 @@ class Management(unittest.TestCase):
         if command == "doctor":
             self.assertIs(event["nativeData"], True)
             self.assertEqual(event["capabilities"], {
-                "synthetic": True, "retail": False, "nsd3recomp": False, "saves": False})
+                "synthetic": True, "retail": False, "nsd3recomp": False, "saves": True})
         return event["state"]
 
     def call(self, command, code, rc=0, *args):
@@ -394,11 +394,70 @@ class Management(unittest.TestCase):
         self.call("setup", "configured")
         self.assertEqual(self.call("doctor", "stopped"), "stopped")
         self.call("start", "runtime_unavailable", 3)
-        for command in ("backup", "restore"):
-            self.call(command, "saves_unavailable", 3)
+        self.call("backup", "saves_unavailable", 3)
+        self.call("restore", "invalid_arguments", 2)
+        self.call("backup", "invalid_arguments", 2, "--backup", "one")
+        self.call("restore", "invalid_arguments", 2, "--backup", "../one")
+        self.call("restore", "backup_missing", 3, "--backup", "one")
         self.call("status", "invalid_arguments", 2, "--synthetic")
         self.root = self.root / "management-v1"
         self.call("setup", "storage_error", 5)
+
+    def saves(self, heroes):
+        """A characters database as the servers make it, with fictional heroes."""
+        import sqlite3
+        with sqlite3.connect(self.root / "characters.db") as db:
+            db.execute("CREATE TABLE IF NOT EXISTS updates (name TEXT PRIMARY KEY, hash TEXT NOT NULL, "
+                       "state TEXT NOT NULL, applied INTEGER NOT NULL, milliseconds INTEGER NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO updates VALUES ('base/characters/heroes.sql', 'x', 'BASE', 0, 0)")
+            db.execute("CREATE TABLE IF NOT EXISTS heroes (name TEXT)")
+            db.execute("DELETE FROM heroes")
+            db.executemany("INSERT INTO heroes VALUES (?)", [(name,) for name in heroes])
+        db.close()
+
+    def heroes(self, folder=None):
+        import sqlite3
+        db = sqlite3.connect((folder or self.root) / "characters.db")
+        try:
+            return [row[0] for row in db.execute("SELECT name FROM heroes ORDER BY name")]
+        finally:
+            db.close()
+
+    def test_backup_and_restore(self):
+        self.call("setup", "configured")
+        self.saves(["Aldric"])
+        self.call("backup", "backed_up")
+        first = self.event["backup"]
+        self.assertRegex(first, r"^\d{8}-\d{6}$")
+        self.assertEqual(self.heroes(self.root / "backups" / first), ["Aldric"])
+        self.saves(["Bryn", "Cain"])
+        self.call("backup", "backed_up")
+        self.assertNotEqual(self.event["backup"], first)
+
+        # A server holding the saves blocks a restore.
+        lock = self.root / "in-use" / "game.lock"
+        lock.parent.mkdir()
+        with open(lock, "a+b") as held:
+            if sys.platform != "win32":
+                import fcntl
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.call("restore", "saves_in_use", 4, "--backup", first)
+        self.assertEqual(self.heroes(), ["Bryn", "Cain"])
+
+        self.call("restore", "restored", 0, "--backup", first)
+        self.assertEqual(self.event["backup"], first)
+        self.assertEqual(self.heroes(), ["Aldric"])
+        kept = [path for path in (self.root / "backups").iterdir() if path.name.endswith("-before-restore")]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(self.heroes(kept[0]), ["Bryn", "Cain"])
+
+        broken = self.root / "backups" / "broken"
+        broken.mkdir()
+        (broken / "characters.db").write_bytes(b"not a database")
+        self.call("restore", "backup_invalid", 5, "--backup", "broken")
+        (self.root / "backups" / "empty").mkdir()
+        self.call("restore", "backup_invalid", 5, "--backup", "empty")
+        self.assertEqual(self.heroes(), ["Aldric"])
 
     def test_lifecycle(self):
         self.call("setup", "configured")

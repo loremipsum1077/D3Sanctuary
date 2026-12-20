@@ -1,7 +1,9 @@
 #include "lock.hpp"
+#include "storage/storage.hpp"
 #include "definitions/registry.hpp"
 #include "world.hpp"
 #include <chrono>
+#include <ctime>
 #include <csignal>
 #include <fstream>
 #include <iostream>
@@ -59,6 +61,7 @@ struct Output {
     std::optional<sanctuary::definitions::Definition> definition;
     bool validate = false;
     std::string command = "unknown";
+    std::string backup;  // The backup that backup made or restore used.
 
     int report(const char* code, int result, const char* state = "unknown",
                const SimulationResult* run = nullptr) const {
@@ -82,7 +85,8 @@ struct Output {
                           << R"(,"references":)" << definition->references.size()
                           << R"(,"unresolved":)" << definition->unresolved.size();
             if (command == "doctor")
-                std::cout << R"(,"nativeData":true,"capabilities":{"synthetic":true,"retail":false,"nsd3recomp":false,"saves":false})";
+                std::cout << R"(,"nativeData":true,"capabilities":{"synthetic":true,"retail":false,"nsd3recomp":false,"saves":true})";
+            if (!backup.empty()) std::cout << R"(,"backup":")" << backup << '"';
             if (run)
                 std::cout << ",\"ticks\":" << run->ticks << ",\"players\":" << run->players
                           << ",\"moves\":" << run->moves << ",\"rejected\":" << run->rejected
@@ -98,6 +102,7 @@ struct Output {
                 std::cout << " checked=" << coverage.checked << " available=" << coverage.available
                           << " parsed=" << coverage.parsed << " usable=" << coverage.usable
                           << " invalid=" << coverage.invalid;
+            if (!backup.empty()) std::cout << " backup=" << backup;
             if (definition)
                 std::cout << " definition=" << definition->type() << " rows=" << definition->rows()
                           << " unresolved=" << definition->unresolved.size();
@@ -218,7 +223,54 @@ void clear_request(const fs::path& path) {
     else if (fs::exists(path)) throw std::runtime_error("invalid stop request");
 }
 
-int manage(Output& out, const fs::path& root, bool synthetic) {
+// A new folder name below backups, from the current UTC time.
+std::string backup_name(const fs::path& backups, const std::string& suffix) {
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+#ifdef _WIN32
+    gmtime_s(&utc, &now);
+#else
+    gmtime_r(&now, &utc);
+#endif
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &utc);
+    std::string name = stamp + suffix;
+    for (int i = 2; fs::exists(backups / name); ++i) name = stamp + suffix + "-" + std::to_string(i);
+    return name;
+}
+
+// Backups are consistent copies of auth.db and characters.db, made with SQLite's
+// online backup, so a backup is safe while the servers run. A restore is not: it
+// waits until no server holds the saves, and keeps the current saves first.
+int saves(Output& out, const fs::path& root, const std::string& wanted) {
+    namespace storage = sanctuary::storage;
+    const auto backups = root / "backups";
+    if (out.command == "backup") {
+        if (!storage::has_saves(root)) return out.report("saves_unavailable", 3);
+        const auto name = backup_name(backups, "");
+        storage::backup_saves(root, backups / name);
+        out.backup = name;
+        return out.report("backed_up", 0);
+    }
+    if (!fs::is_directory(backups / wanted)) return out.report("backup_missing", 3);
+    if (storage::in_use(root)) return out.report("saves_in_use", 4);
+    for (const char* name : storage::kDatabases) {
+        const auto file = storage::database_path(backups / wanted, name);
+        if (!fs::is_regular_file(file)) continue;
+        try {
+            storage::check_database(file);
+        } catch (const storage::Error&) {
+            return out.report("backup_invalid", 5);
+        }
+    }
+    if (!storage::has_saves(backups / wanted)) return out.report("backup_invalid", 5);
+    if (storage::has_saves(root)) storage::backup_saves(root, backups / backup_name(backups, "-before-restore"));
+    storage::restore_saves(backups / wanted, root);
+    out.backup = wanted;
+    return out.report("restored", 0);
+}
+
+int manage(Output& out, const fs::path& root, bool synthetic, const std::string& backup) {
     const auto& command = out.command;
     const auto marker = root / "management-v1";
     const auto instance = root / "instance.lock";
@@ -232,7 +284,7 @@ int manage(Output& out, const fs::path& root, bool synthetic) {
     if (!fs::is_regular_file(marker))
         return out.report("setup_required", 3, "unconfigured");
     if (command == "backup" || command == "restore")
-        return out.report("saves_unavailable", 3);
+        return saves(out, root, backup);
     if (command == "start" && !synthetic)
         return out.report("runtime_unavailable", 3);
 
@@ -294,6 +346,7 @@ int main(int argc, char** argv) {
     try {
         fs::path root;
         std::string key;
+        std::string backup;
         bool synthetic = false;
         bool walk = false;
         bool invalid = false;
@@ -307,6 +360,14 @@ int main(int argc, char** argv) {
                 if (key.empty() || key.size() > 512 || key.find('/') == std::string::npos) invalid = true;
             }
             else if (arg == "--walk" && !walk) walk = true;
+            else if (arg == "--backup" && backup.empty() && i + 1 < argc) {
+                backup = fs::path(argv[++i]).u8string();
+                // A folder name below backups, never a path.
+                if (backup.empty() || backup.size() > 64 ||
+                    backup.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
+                        std::string::npos)
+                    invalid = true;
+            }
             else if (arg == "--data-dir" && root.empty() && i + 1 < argc
                      && fs::path(argv[i + 1]).native().find(fs::path("--").native()) != 0)
                 root = argv[++i];
@@ -318,6 +379,7 @@ int main(int argc, char** argv) {
         }
         if ((!key.empty() || out.validate) && out.command != "data") invalid = true;
         if (!key.empty() && out.validate) invalid = true;
+        if ((out.command == "restore") != !backup.empty()) invalid = true;
         if (out.command == "simulate" && !invalid && !synthetic && root.empty())
             return walk ? simulate_walk(out) : simulate(out);
         if (invalid || walk || root.empty() || out.command == "unknown" || out.command == "simulate" ||
@@ -325,12 +387,13 @@ int main(int argc, char** argv) {
             if (!out.json)
                 std::cout << "Usage: d3sanctuary data --data-dir DIR [--record KEY | --validate] [--json]\n"
                              "       d3sanctuary simulate [--walk] [--json]\n"
-                             "       d3sanctuary doctor|setup|start|status|stop|backup|restore "
-                             "--data-dir DIR [--json] [--synthetic (start only)]\n";
+                             "       d3sanctuary doctor|setup|start|status|stop|backup "
+                             "--data-dir DIR [--json] [--synthetic (start only)]\n"
+                             "       d3sanctuary restore --data-dir DIR --backup NAME [--json]\n";
             return out.report("invalid_arguments", 2);
         }
         if (out.command == "data") return inspect_data(out, root, key);
-        return manage(out, root, synthetic);
+        return manage(out, root, synthetic, backup);
     } catch (const std::exception&) {
         if (out.command == "data") return out.report("invalid_provider", 5);
         if (out.command == "simulate") return out.report("simulation_failed", 6);
