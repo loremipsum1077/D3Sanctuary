@@ -86,6 +86,7 @@ With `--json`, play writes one JSON object per line while it works, then the ter
 | info, warning | The client build that was found, or why it was refused. |
 | ready | Everything answers. `clientPid` is left out with `--no-client`. |
 | client_exited | The client closed. Play stops the programs next. |
+| stub | The game server stopped at a generated stub, a function that is not recovered yet. `name` is the function and `stage` where the server was. Each one is also added to `stubs-reached.txt` in the data folder. |
 
 A failure ends with a terminal object that names the program in `service`, for example
 `{"code":"service_failed","service":"game",...}`. The log of that program tells why.

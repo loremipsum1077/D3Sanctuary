@@ -633,6 +633,10 @@ class Management(unittest.TestCase):
         self.assertEqual(process.wait(timeout=20), 6)
         self.assertEqual(events[-1]["code"], "service_failed")
         self.assertEqual(events[-1]["service"], "game")
+        stub = next(e for e in events if e.get("event") == "stub")
+        self.assertEqual(stub["name"], "public: void __cdecl SGame::Fixture(int)")
+        self.assertEqual(stub["stage"], "SGameUpdate")
+        self.assertIn("SGame::Fixture", (self.root / "stubs-reached.txt").read_text())
         self.call("status", "stopped")
 
     def test_play_client(self):

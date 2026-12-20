@@ -29,6 +29,8 @@ int main(int argc, char** argv) {
     const int port = std::atoi(serve ? serve : argc > 1 ? argv[1] : "0");
     if (port <= 0) return 2;
     if (const char* fail = std::getenv("FAKE_FAIL_PORT"); fail && std::atoi(fail) == port) {
+        // As the game server does when it reaches a generated stub.
+        std::cerr << "unimplemented: public: void __cdecl SGame::Fixture(int) stage=SGameUpdate" << std::endl;
         std::this_thread::sleep_for(300ms);
         return 1;
     }

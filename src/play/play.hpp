@@ -38,7 +38,16 @@ struct Result {
 using Emit = std::function<void(const std::string& fields, const std::string& text)>;
 using Stop = std::function<bool()>;
 
-inline std::string quoted(const std::string& text) { return "\"" + text + "\""; }
+// A JSON string. Control characters are dropped.
+inline std::string json_string(const std::string& text) {
+    std::string out = "\"";
+    for (char c : text) {
+        if (static_cast<unsigned char>(c) < 0x20) continue;
+        if (c == '"' || c == '\\') out += '\\';
+        out += c;
+    }
+    return out + "\"";
+}
 
 struct Config {
     fs::path checkout, client, game_data, decomp, python = "python";
@@ -169,6 +178,38 @@ public:
     }
 
     Result run() {
+        try {
+            return start_all();
+        } catch (const Failure& failure) {
+            if (failure.result().service == "game") report_stub();
+            throw;
+        }
+    }
+
+    ~Launch() { shutdown(); }
+
+private:
+    // The game server stops at the first generated stub it reaches and names it
+    // in its log. Recovering that function is the next step for that path.
+    void report_stub() {
+        if (logs_.empty()) return;
+        const auto text = read_text(logs_ / "game.log");
+        static const std::regex found("unimplemented: ([^\\r\\n]{1,400}?) stage=([A-Za-z0-9_.-]{1,64})");
+        std::smatch match;
+        std::string name, stage;
+        for (auto at = text.cbegin(); std::regex_search(at, text.cend(), match, found); at = match[0].second) {
+            name = match[1].str();
+            stage = match[2].str();
+        }
+        if (name.empty()) return;
+        emit_("\"event\":\"stub\",\"name\":" + json_string(name) + ",\"stage\":" + json_string(stage),
+              "The game server reached a function that is not recovered yet: " + name);
+        // Keep a list of every stub reached, for the status page.
+        std::ofstream(options_.root / "stubs-reached.txt", std::ios::app) << utc_stamp() << '\t' << name << '\t'
+                                                                           << stage << '\n';
+    }
+
+    Result start_all() {
         step("check", "Checking the setup");
         config_ = read_config(options_.root);
         check();
@@ -224,9 +265,6 @@ public:
         }
     }
 
-    ~Launch() { shutdown(); }
-
-private:
     struct Service {
         std::string id;
         std::unique_ptr<Child> child;
@@ -239,7 +277,7 @@ private:
     }
 
     void step(const char* id, const char* text) {
-        emit_("\"event\":\"step\",\"id\":" + quoted(id), text);
+        emit_("\"event\":\"step\",\"id\":" + json_string(id), text);
     }
 
     fs::path attributes() const { return config_.decomp / "src/X/Common/Attributes/FastAttributeDefs.inc"; }
@@ -278,7 +316,7 @@ private:
         }
         client_hash_ = hash;
         if (build)
-            emit_("\"event\":\"info\",\"id\":\"client-build\",\"build\":" + quoted(build->version),
+            emit_("\"event\":\"info\",\"id\":\"client-build\",\"build\":" + json_string(build->version),
                   std::string("Client ") + build->version);
         const int ports[] = {ports_.tls, ports_.login, ports_.web, ports_.gateway, ports_.game};
         const char* names[] = {"tls", "login", "web", "gateway", "game"};
@@ -322,7 +360,7 @@ private:
             if (stop_()) throw Failure("stopped", 0);
             if (std::chrono::steady_clock::now() > end) throw Failure("service_timeout", 6, service);
             if (std::chrono::steady_clock::now() > next) {
-                emit_("\"event\":\"progress\",\"id\":" + quoted(service), "Still working");
+                emit_("\"event\":\"progress\",\"id\":" + json_string(service), "Still working");
                 next += 10s;
             }
             std::this_thread::sleep_for(100ms);
@@ -343,7 +381,7 @@ private:
             if (stop_()) throw Failure("stopped", 0);
             if (std::chrono::steady_clock::now() > end) throw Failure("service_timeout", 6, id);
             if (std::chrono::steady_clock::now() > next) {
-                emit_("\"event\":\"progress\",\"id\":" + quoted(id), "Still starting");
+                emit_("\"event\":\"progress\",\"id\":" + json_string(id), "Still starting");
                 next += 10s;
             }
             std::this_thread::sleep_for(100ms);
