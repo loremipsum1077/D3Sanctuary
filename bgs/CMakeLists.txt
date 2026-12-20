@@ -27,7 +27,7 @@ if(BUILD_TESTING)
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_FOUND)
     add_test(NAME bgs_resources COMMAND "${Python3_EXECUTABLE}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/test_resources.py")
+      "${CMAKE_CURRENT_SOURCE_DIR}/test_resources.py" $<TARGET_FILE:bgs_server>)
     add_test(NAME bgs_tls COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/test_tls_front.py" $<TARGET_FILE:bgs_server>)
     set_tests_properties(bgs_tls PROPERTIES TIMEOUT 40)

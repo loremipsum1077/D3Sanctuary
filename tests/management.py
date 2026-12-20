@@ -509,7 +509,7 @@ class Management(unittest.TestCase):
     def play_setup(self, **overrides):
         self.call("setup", "configured")
         checkout = self.root / "checkout"
-        for script in ("bgs/loopback_auth.py", "bgs/tls_front.py", "tools/pc_messages.py", "tools/pc_actors.py"):
+        for script in ("bgs/tls_front.py", "tools/pc_messages.py", "tools/pc_actors.py"):
             (checkout / script).parent.mkdir(parents=True, exist_ok=True)
             (checkout / script).write_text(self.LISTENER, encoding="utf-8")
         decomp = self.root / "decomp"
@@ -596,7 +596,7 @@ class Management(unittest.TestCase):
         process = self.play("--no-client", "--any-client", "--port-base", str(base))
         events = self.lines(process, until="ready")
         self.assertEqual([e["id"] for e in events if e.get("event") == "step"],
-                         ["check", "client-build", "tables", "web", "login", "tls", "game", "gateway"])
+                         ["check", "client-build", "tables", "login", "tls", "game", "gateway"])
         self.assertEqual(events[-1]["ports"], {"tls": base, "login": base + 1, "web": base + 2,
                                                "gateway": base + 3, "game": base + 4})
         self.assertEqual(self.call("status", "running"), "playing")

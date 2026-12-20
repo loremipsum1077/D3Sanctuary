@@ -34,7 +34,7 @@ public:
     // except for a controlled local capture.
     bool dump_bodies = false;
 
-    // The local web page (bgs/loopback_auth.py) that serves the login form and the
+    // The local web page (web.hpp, served by the login server) that serves the login form and the
     // client's resources, and the gateway port that Start Game hands to the client.
     // The server may change both before use.
     uint16_t web_port = 40100;

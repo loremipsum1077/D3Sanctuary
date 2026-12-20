@@ -43,8 +43,7 @@ The programs start in this order. Each must accept a connection on its port befo
 
 | Id | Program | Port | Port with `--port-base N` |
 |---|---|---|---|
-| web | `bgs/loopback_auth.py` (web login) | 40100 | N+2 |
-| login | `bgs_server` | 11190 | N+1 |
+| login | `bgs_server`, which also serves the web login page on the web port | 11190, web 40100 | N+1, web N+2 |
 | tls | `bgs/tls_front.py` | 1119 | N |
 | game | `d3_full_server` | 6666 | N+4 |
 | gateway | `d3sanctuary gateway` (this program) | 6665 | N+3 |

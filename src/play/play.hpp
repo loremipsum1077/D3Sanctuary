@@ -218,11 +218,11 @@ private:
 
         const auto scripts = config_.checkout;
         const auto data = options_.root;
-        start("web", {config_.python, scripts / "bgs/loopback_auth.py", "--port", number(ports_.web)}, {},
-              ports_.web, 30s);
         start("login", {config_.login_server, number(ports_.login), "--web-port", number(ports_.web),
                         "--game-port", number(ports_.gateway)},
               {{"D3_DATA_DIR", utf8(data)}}, ports_.login, 30s);
+        // The login server also serves the web page the client opens at logon.
+        wait_for_port(ports_.web, 10s, "login");
 #ifdef _WIN32
         // On Windows the TLS front is this program, through the system's SChannel.
         start("tls", {self_path(), "tls", "--listen", number(ports_.tls), "--forward", number(ports_.login),
@@ -302,9 +302,11 @@ private:
         };
         need(config_.login_server, "program_missing", "login");
         need(config_.game_server, "program_missing", "game");
-        for (const char* script : {"bgs/loopback_auth.py", "bgs/tls_front.py", "tools/pc_messages.py",
-                                   "tools/pc_actors.py"})
+        for (const char* script : {"tools/pc_messages.py", "tools/pc_actors.py"})
             need(config_.checkout / script, "program_missing", "scripts");
+#ifndef _WIN32
+        need(config_.checkout / "bgs/tls_front.py", "program_missing", "tls");
+#endif
         need(attributes(), "decomp_missing", "gateway");
         if (!fs::is_directory(config_.game_data)) throw Failure("game_data_missing", 3, "game");
         need(config_.client, "client_missing", "client");
@@ -380,6 +382,15 @@ private:
                 emit_("\"event\":\"progress\",\"id\":" + json_string(service), "Still working");
                 next += 10s;
             }
+            std::this_thread::sleep_for(100ms);
+        }
+    }
+
+    void wait_for_port(uint16_t port, std::chrono::seconds limit, const char* id) {
+        const auto end = std::chrono::steady_clock::now() + limit;
+        while (!listening(port)) {
+            if (stop_()) throw Failure("stopped", 0);
+            if (std::chrono::steady_clock::now() > end) throw Failure("service_timeout", 6, id);
             std::this_thread::sleep_for(100ms);
         }
     }

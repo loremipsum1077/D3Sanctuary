@@ -14,6 +14,8 @@
 
 using namespace sanctuary::play;
 
+void serve_port(int port);
+
 int main(int argc, char** argv) {
     if (const auto file = sanctuary::environment_path("D3_WRITE_MESSAGES"); !file.empty()) {
         // The smallest message table the gateway accepts.
@@ -37,6 +39,13 @@ int main(int argc, char** argv) {
         return 1;
     }
     Network network;
+    // The login server also serves its web page on --web-port.
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::strcmp(argv[i], "--web-port") == 0) std::thread(serve_port, std::atoi(argv[i + 1])).detach();
+    serve_port(port);
+}
+
+void serve_port(int port) {
     const Socket s = socket(AF_INET, SOCK_STREAM, 0);
     const auto address = loopback(static_cast<uint16_t>(port));
 #ifndef _WIN32
@@ -44,7 +53,7 @@ int main(int argc, char** argv) {
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
 #endif
     if (!valid(s) || bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0 || listen(s, 8) != 0)
-        return 3;
+        std::exit(3);
     std::cout << "listening" << std::endl;
     for (;;) {
         const Socket client = accept(s, nullptr, nullptr);
