@@ -204,12 +204,13 @@ Facts that the run confirmed:
 - The client sends its protocol hash when it joins. The table tool computes the same value now that it applies enum limits as the client does at startup.
 - The PC client ends the game with "The game assets between the client and the server don't match" for **any message it does not handle**. The text does not prove a data mismatch. The gateway drops the messages that only consoles use.
 
-Progress is saved beside the hero store: `hero-<number>.bin` for each hero, `account.bin` for normal heroes and `account-hardcore.bin` for hardcore heroes. The server saves once a minute and when the client leaves. The previous save stays in a `.old` file. On the same day the hero killed a monster with its own attacks, left, and kept its experience after all services and the client restarted.
+Progress is saved beside the hero store: `hero-<number>.bin` for each hero, `account.bin` for normal heroes and `account-hardcore.bin` for hardcore heroes. The server saves once a minute and when the client leaves. The previous save stays in a `.old` file. On the same day the hero finished the New Tristram gate fight with its own attacks and reached level 2. After all services and the client restarted, it resumed in town with its level, new skill and quest step.
 
 For a hidden test window, note that the client ignores targets unless the real mouse pointer is over the window. Posted clicks then only walk.
 
 Known gaps:
 
+- The Switch data places a few objects that the PC client has no data for. The client draws them as pink "BAD DATA" shapes, for example outside the New Tristram gate.
 - Loot, trading, town services, later areas and more than one player have not been tested.
 - Embedded hero, quest and crafting data is passed on unchanged. Its fields have not been compared.
 
