@@ -294,8 +294,8 @@ private:
         const auto console = tables_ / "console-messages.tsv", pc = tables_ / "messages.tsv";
         const auto stamp_file = tables_ / "tables.stamp";
         const auto server_size = fs::file_size(config_.game_server);
-        const auto server_time = fs::last_write_time(config_.game_server).time_since_epoch().count();
-        const std::string stamp = client_hash_ + " " + std::to_string(server_size) + " " + std::to_string(server_time);
+        const auto server_time = static_cast<long long>(fs::last_write_time(config_.game_server).time_since_epoch().count());
+        const std::string stamp = client_hash_ + " " + std::to_string(static_cast<unsigned long long>(server_size)) + " " + std::to_string(server_time);
         if (fs::is_regular_file(console) && fs::is_regular_file(pc) && read_text(stamp_file) == stamp) return;
         step("tables", "Preparing the message tables (first run, takes a few minutes)");
         fs::remove(console);
