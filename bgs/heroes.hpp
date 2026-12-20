@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -20,6 +21,37 @@ struct Hero {
     bool season = false;
     bool solo = false;
 };
+
+// The game server keeps progress beside the store: one file for each hero and one
+// account file for normal heroes and one for hardcore heroes.
+inline std::filesystem::path hero_save_path(const std::filesystem::path& store, uint64_t id) {
+    return store.parent_path() / ("hero-" + std::to_string(id) + ".bin");
+}
+inline std::filesystem::path account_save_path(const std::filesystem::path& store, bool hardcore) {
+    return store.parent_path() / (hardcore ? "account-hardcore.bin" : "account.bin");
+}
+inline std::string read_save(const std::filesystem::path& path) {
+    if (!std::filesystem::exists(path)) return {};
+    std::ifstream in(path, std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (!in || data.empty()) throw std::runtime_error("cannot read a save file");
+    return data;
+}
+// Keep the previous save as a backup, and never leave a partial one.
+inline void write_save(const std::filesystem::path& path, const std::string& data) {
+    auto temp = path, backup = path;
+    temp += ".tmp";
+    backup += ".old";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        out.flush();
+        if (!out || data.empty()) throw std::runtime_error("cannot write a save file");
+    }
+    if (std::filesystem::exists(path))
+        std::filesystem::copy_file(path, backup, std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::rename(temp, path);
+}
 
 // This is local test-account state. The path is supplied by the caller and must
 // point to scratch storage outside the source tree.
@@ -72,11 +104,34 @@ public:
     std::vector<uint8_t> digest_list() const {
         std::lock_guard<std::mutex> lock(mutex_);
         ProtoWriter out;
-        for (const auto& hero : heroes_) out.message_field(1, digest(hero));
+        for (const auto& hero : heroes_) {
+            auto saved = saved_digest(hero);
+            out.message_field(1, saved.empty() ? digest(hero) : saved);
+        }
         return out.take();
     }
 
 private:
+    // The digest inside a saved hero has the level, quest and equipment. The
+    // console and PC formats give its fields the same numbers.
+    std::vector<uint8_t> saved_digest(const Hero& hero) const {
+        if (path_.empty()) return {};
+        try {
+            const auto data = read_save(hero_save_path(path_, hero.id));
+            ProtoReader in(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+            while (!in.done()) {
+                WireType type;
+                const auto field = in.tag(type);
+                if (field == 2 && type == WireType::Bytes) {
+                    const auto text = in.str();
+                    return {text.begin(), text.end()};
+                }
+                in.skip(type);
+            }
+        } catch (const std::exception&) {}  // Show the new hero instead.
+        return {};
+    }
+
     static std::vector<uint8_t> digest(const Hero& hero) {
         ProtoWriter out;
         out.varint_field(1, 1); // version

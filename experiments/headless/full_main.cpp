@@ -1,9 +1,11 @@
 // Boot the recovered server code as far as it goes. No window. The only socket
 // is the loopback listener, which opens when D3_SERVE_PORT is set.
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include "BlizzardCore/Include/Blizzard/Lock.h"
 #include "X/Common/ActorCommon.h"
@@ -14,6 +16,7 @@
 #include "X/Client/Prefetch.h"
 #include "X/Client/SNOPreload.h"
 #include "X/Server/SGame.h"
+#include "X/Server/SHero.h"
 #include "X/Server/SScene.h"
 #include "X/Server/SWorld.h"
 #include "X/Server/SGameManager.h"
@@ -31,6 +34,10 @@ void InitializeTimeNX64();
 BOOL AppInitialize();
 void SNOFilesUpdate();
 namespace Console::IO { void Update(); }
+namespace Console::Online {
+void PartyUpdateCachedRemotePlayerAccountAndHero(int32, OnlineService::HeroId, const D3::Account::SavedDefinition&,
+                                                 const D3::Hero::SavedDefinition&);
+}
 BOOL SNOFilesAsyncHasPending();
 void SNetworkStart();
 void SNetworkStop();
@@ -196,6 +203,105 @@ bool visit(SGameID game, bool ask) {
     return true;
 }
 
+// Create a game and wait until its starting world runs.
+bool start_game(SGameID& game, uint32 seed, uint32 ticks) {
+    stage("SGameInitializeGame");
+    GameParams params;
+    GameParamsSetDefault(params, GT_DIABLO3);
+    params.bValid = TRUE;
+    params.dwSeed = seed;
+    params.eMode = GAMEMODE_PLAYING;
+    params.nGameParts = GAME_PARTS_BATTLENET_NETWORK;
+    params.dwInitialUpdateCount = 0;
+    params.dwMaxGameTime = static_cast<uint32>(-1);
+    strcpy_s(params.szGameName, "Sanctuary");
+    if (hero_is_hardcore()) params.dwCreationFlags |= 1 << GAMECREATEPARAM_HARDCORE;
+    sgtAppGlobals.nGameParts = params.nGameParts;  // Otherwise the server refuses to send anything.
+    {
+        // The application's own server thread updates games. Hold its lock, as
+        // the original start and dispose paths do.
+        Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+        game = SGameInitializeGame(params, nullptr);
+    }
+    if (game == SGAMEID_INVALID) return fail("no game");
+    stage("ticks");
+    const uint32 first = server_time(game);
+    uint32 elapsed = 0;
+    uint32 created = 0;
+    for (int wait = 0; wait < 12000 && (!created || elapsed < created + ticks); ++wait) {
+        pump_loading();
+        elapsed = server_time(game) - first;
+        if (!created && world_created(game)) {
+            created = elapsed;
+            std::printf("starting world: created at tick %u\n", created);
+        }
+    }
+    std::printf("game time: first=%u advanced=%u\n", first, elapsed);
+    if (!created) return fail("the starting world was not created");
+    if (elapsed < created + ticks) return fail("game time did not advance");
+    const Population empty = population(game);
+    if (!empty.worlds || !empty.scenes) return fail("the starting world is empty");
+    return true;
+}
+
+void end_game() {
+    Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
+    SGameManager::DisposeGames();
+}
+
+// Keep a recent save, in case this process stops during a game.
+void save_players(SGameID game) {
+    inside(game, [] {
+        if (Player* player = PlayerGetFirstInGame(); player && ACDTryToGet(player->idPlayerACD)) {
+            SHero::PlayerSaveData data;
+            if (SHero::Save(*player, data, 0))
+                Console::Online::PartyUpdateCachedRemotePlayerAccountAndHero(
+                    player->nPlayerIndex, player->uHeroId, data.tAccountDefinition, data.tHeroDefinition);
+        }
+        return true;
+    });
+}
+
+// Each client gets a new game, which resumes where its hero stopped.
+bool serve(int port, const std::string& store) {
+    stage("serve");
+    if (store.empty()) return fail("set D3_HERO_STORE to the login server's hero store");
+    if (port < 1024 || port > 65535 || !listen_loopback(static_cast<unsigned short>(port)))
+        return fail("cannot listen on the loopback port");
+    std::printf("loopback: listening port=%d\n", port);
+    std::fflush(nullptr);
+    for (;;) {
+        unsigned long long hero = 0;
+        pump_loading();
+        if (!accept_loopback(hero)) continue;
+        std::printf("loopback: client connected hero=%llu\n", hero);
+        std::fflush(nullptr);
+        if (!select_hero(store, hero)) {
+            std::puts("loopback: unknown hero");
+            close_loopback();
+            continue;
+        }
+        SGameID game;
+        if (!start_game(game, static_cast<uint32>(_time64(nullptr)), 1)) return false;
+        stage("serve");
+        queue_link(link_loopback());
+        const auto minute = std::chrono::minutes(1);
+        auto next_save = std::chrono::steady_clock::now() + minute;
+        while (pump_loopback()) {
+            pump_loading();
+            if (std::chrono::steady_clock::now() < next_save) continue;
+            save_players(game);
+            next_save += minute;
+        }
+        // The server saves the hero after it notices the lost connection.
+        for (int wait = 0; wait < 4000 && standing(game).present; ++wait) pump_loading();
+        if (standing(game).present) return fail("the hero stayed behind");
+        end_game();
+        std::puts("loopback: client left");
+        std::fflush(nullptr);
+    }
+}
+
 bool boot(uint32 ticks) {
     stage("clock");
     InitializeTimeNX64();
@@ -235,66 +341,17 @@ bool boot(uint32 ticks) {
     stage("SNetworkStart");
     SNetworkStart();
     if (!SNetworkIsRunning()) return fail("listener did not start");
-    stage("SGameInitializeGame");
-    GameParams params;
-    GameParamsSetDefault(params, GT_DIABLO3);
-    params.bValid = TRUE;
-    params.dwSeed = 1;
-    params.eMode = GAMEMODE_PLAYING;
-    params.nGameParts = GAME_PARTS_BATTLENET_NETWORK;
-    params.dwInitialUpdateCount = 0;
-    params.dwMaxGameTime = static_cast<uint32>(-1);
-    strcpy_s(params.szGameName, "Sanctuary");
-    sgtAppGlobals.nGameParts = params.nGameParts;  // Otherwise the server refuses to send anything.
-    SGameID game;
-    {
-        // The application's own server thread updates games. Hold its lock, as
-        // the original start and dispose paths do.
-        Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
-        game = SGameInitializeGame(params, nullptr);
-    }
-    if (game == SGAMEID_INVALID) return fail("no game");
-    stage("ticks");
-    const uint32 first = server_time(game);
-    uint32 elapsed = 0;
-    uint32 created = 0;
-    for (int wait = 0; wait < 12000 && (!created || elapsed < created + ticks); ++wait) {
-        pump_loading();
-        elapsed = server_time(game) - first;
-        if (!created && world_created(game)) {
-            created = elapsed;
-            std::printf("starting world: created at tick %u\n", created);
-        }
-    }
-    std::printf("game time: first=%u advanced=%u\n", first, elapsed);
-    if (!created) return fail("the starting world was not created");
-    if (elapsed < created + ticks) return fail("game time did not advance");
-    const Population empty = population(game);
-    if (!empty.worlds || !empty.scenes) return fail("the starting world is empty");
     const int port = std::atoi(environment("D3_SERVE_PORT").c_str());
-    if (port) {
-        stage("serve");
-        describe_hero(environment("D3_HERO_NAME"), std::strtoul(environment("D3_HERO_CLASS").c_str(), nullptr, 0),
-                      environment("D3_HERO_FEMALE") == "1");
-        if (port < 1024 || port > 65535 || !listen_loopback(static_cast<unsigned short>(port)))
-            return fail("cannot listen on the loopback port");
-        std::printf("loopback: listening port=%d\n", port);
-        std::fflush(nullptr);
-        for (;;) {
-            pump_loopback();
-            pump_loading();
-        }
-    }
+    if (port) return serve(port, environment("D3_HERO_STORE"));
+    SGameID game;
+    if (!start_game(game, 1, ticks)) return false;
     // Alternate between a requested logout and a lost connection.
     const int visits = std::max(2, std::atoi(environment("D3_GUEST_VISITS").c_str()));
     for (int i = 0; i < visits; ++i)
         if (!visit(game, i % 2 == 0)) return false;
     if (!replace.empty()) std::printf("replacements: used=%zu\n", replacements_used());
     stage("shutdown");
-    {
-        Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
-        SGameManager::DisposeGames();
-    }
+    end_game();
     SNetworkStop();
     if (SNetworkIsRunning()) return fail("listener still running");
     return true;

@@ -66,7 +66,8 @@ class GatewayTests(unittest.TestCase):
         packet = frame(self.pc, 16, [[16], 1, 1, 0, 2, 7, 99])
         back, out = self.session.from_client(packet[4:])
         self.assertEqual(self.pc.decode(Reader(back[0][4:]))[1][1:3], [99, 7])
-        self.assertEqual(self.console.decode(Reader(out[0][4:]))[0], 18)
+        self.assertEqual(self.console.decode(Reader(out[1][4:]))[0], 18)
+        self.assertEqual(out[0], bytes(7) + b"\x01")
 
     def test_damaged_input(self):
         with self.assertRaises(FormatError):

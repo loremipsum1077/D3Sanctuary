@@ -40,6 +40,7 @@ private:
     std::string pending_;
 };
 
-// Call this before the first connection. A zero type means a barbarian.
-void describe_hero(const std::string& name, unsigned type, bool female);
+// Use a hero from the login server's store. Call it while nobody is in a game.
+bool select_hero(const std::string& store, unsigned long long id);
+bool hero_is_hardcore();
 unsigned guest_hero_saves();  // How often the original save path stored the hero.

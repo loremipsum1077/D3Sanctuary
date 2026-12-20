@@ -619,6 +619,25 @@ int main() {
             CHECK(store.create(second.data()) == 2);
         }
         CHECK(HeroStore(path).list().size() == 2);
+
+        // The list shows the digest of a saved hero, and survives a damaged save.
+        auto text = [&] {
+            const auto data = HeroStore(path).digest_list();
+            return std::string(data.begin(), data.end());
+        };
+        CHECK(read_save(hero_save_path(path, 1)).empty());
+        ProtoWriter progress;
+        progress.varint_field(1, 905);
+        progress.string_field(2, "SAVED-DIGEST");
+        const auto& saved = progress.data();
+        write_save(hero_save_path(path, 1), std::string(saved.begin(), saved.end()));
+        CHECK(text().find("SAVED-DIGEST") != std::string::npos);
+        CHECK(text().find("Bryn") != std::string::npos);
+        CHECK(text().find("Aldric") == std::string::npos);
+        write_save(hero_save_path(path, 1), "\x12\x7f");
+        CHECK(text().find("Aldric") != std::string::npos);
+        CHECK(read_save(hero_save_path(path, 1).string() + ".old").size() == saved.size());
+        CHECK(account_save_path(path, true) != account_save_path(path, false));
         std::filesystem::remove_all(root);
     }
 

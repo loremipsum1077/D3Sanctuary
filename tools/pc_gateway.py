@@ -365,6 +365,8 @@ class Session:
                          f"known_protocol={protocol == self.pc.hash}")
                 # The client closes the game unless both values match its own.
                 back.append(self.message(self.pc, VERSIONS, _1=core, _2=protocol, _3=b"2.8.0.99920"))
+                # The server reads the hero number before the message stream.
+                out.append(struct.pack(">Q", hero & (1 << 64) - 1))
                 out.append(self.message(self.console, JOIN_CONSOLE, _1=locale))
                 continue
             self.note("client", self.pc, number)

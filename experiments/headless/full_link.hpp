@@ -15,6 +15,10 @@ struct GuestLink {
 
 void queue_link(std::shared_ptr<GuestLink> link);  // Offer it to the original listener.
 
-// Accept clients on 127.0.0.1 only. The bytes are the console message stream.
+// Accept clients on 127.0.0.1 only. A client first sends its hero number in
+// eight bytes, high byte first. Then both sides use the console message stream.
 bool listen_loopback(unsigned short port);
-void pump_loopback();  // Move bytes between the sockets and their links.
+bool accept_loopback(unsigned long long& hero);  // True once a client has named its hero.
+std::shared_ptr<GuestLink> link_loopback();      // Start the stream of that client.
+bool pump_loopback();                            // Move bytes. False when no client is left.
+void close_loopback();
