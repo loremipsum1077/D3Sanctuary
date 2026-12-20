@@ -27,10 +27,12 @@ this tree.
 3. **One way to start everything.** A `d3sanctuary play` command that starts the TLS front, login server, game
    server and gateway in order, waits for each, starts the guarded client and stops everything when it exits.
    Port base and session options, JSON events for TownPortal, a `logs/` folder and a redacted bug report. Refuse any
-   client other than 2.8.0.99920.
+   client other than 2.8.0.99920. *Done ([play](PLAY.md)).*
 4. **Make the server a real target.** Move the full-link server out of `experiments/`, track the generated stubs
    that play reaches, move the TLS front and the gateway into the native build, run the synthetic tests and SQL
-   checks in CI, and add an end-to-end smoke test on the test PC. Play testing resumes here.
+   checks in CI, and add an end-to-end smoke test on the test PC. Play testing resumes here. *In progress: the server
+   is in `game/`, play reports the stub that stops a game, the gateway and the Windows TLS front are native, the login
+   server serves the web page, and CI builds the login server.*
 5. **TownPortal at Waypoint parity.** Play, Logs, Accounts and Backups pages over the CLI, then Versions and release
    downloads.
 6. **More than one player.** Local accounts at login, one game server process per game, then two clients in one
