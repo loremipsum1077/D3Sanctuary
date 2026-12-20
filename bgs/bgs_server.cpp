@@ -14,6 +14,7 @@
 //
 // No game data and no third-party source.
 #include "connection.hpp"
+#include "environment.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -98,10 +99,8 @@ int main(int argc, char **argv) {
     }
     // Heroes are saved in D3_DATA_DIR (auth.db and characters.db). Without it
     // they live in memory and are gone when the server stops.
-    const char* data_dir = std::getenv("D3_DATA_DIR");
-    std::filesystem::path saves_dir;
-    if (data_dir && *data_dir) {
-        saves_dir = std::filesystem::u8path(data_dir);
+    const std::filesystem::path saves_dir = sanctuary::environment_path("D3_DATA_DIR");
+    if (!saves_dir.empty()) {
         if (!saves_dir.is_absolute()) {
             std::fprintf(stderr, "D3_DATA_DIR must be an absolute path\n");
             return 1;

@@ -1,6 +1,7 @@
 #pragma once
 // `d3sanctuary bugreport`: a zip of the newest play logs and the setup, with
 // paths, user names and email addresses taken out, safe to attach to an issue.
+#include "../environment.hpp"
 #include "play.hpp"
 #include <cstdlib>
 #include <regex>
@@ -12,9 +13,9 @@ public:
     explicit Redactor(const fs::path& root) {
         add(fs::absolute(root), "<data>");
         for (const char* name : {"USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA"})
-            if (const char* value = std::getenv(name); value && std::string(value).size() > 3) add(value, "<home>");
+            if (const auto value = environment_path(name); value.native().size() > 3) add(value, "<home>");
         for (const char* name : {"USERNAME", "USER", "COMPUTERNAME", "HOSTNAME", "LOGNAME"})
-            if (const char* value = std::getenv(name); value && std::string(value).size() >= 3) words_.push_back(value);
+            if (const auto value = environment_utf8(name); value.size() >= 3) words_.push_back(value);
     }
 
     std::string operator()(std::string text) const {

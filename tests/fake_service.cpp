@@ -1,6 +1,7 @@
 // A stand-in for the programs `d3sanctuary play` starts, for tests only. It
 // listens on the port it is given, writes the message table when asked, or acts
 // as the guarded launcher.
+#include "environment.hpp"
 #include "play/process.hpp"
 #include <cstdlib>
 #include <cstring>
@@ -14,7 +15,7 @@
 using namespace sanctuary::play;
 
 int main(int argc, char** argv) {
-    if (const char* file = std::getenv("D3_WRITE_MESSAGES")) {
+    if (const auto file = sanctuary::environment_path("D3_WRITE_MESSAGES"); !file.empty()) {
         std::ofstream(file) << "fake\n";
         return 0;
     }

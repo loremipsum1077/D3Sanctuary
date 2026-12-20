@@ -51,7 +51,7 @@ The programs start in this order. Each must accept a connection on its port befo
 | client | `d3-local-launch`, then the client it starts | | |
 
 `--port-base` needs `--no-client`, because the client always connects to 1119. Every program runs hidden, with its
-output in `logs/<UTC time>/<id>.log`. The ten newest runs are kept. On Windows the programs and the client run in one
+output in `logs/<UTC time>/<id>.log`. The ten newest runs are kept. Play checks readiness by connecting once and closing, so the TLS front logs one failed handshake and the login server one empty connection per run. Both are expected. On Windows the programs and the client run in one
 job object, so they all end if `d3sanctuary` ends. When the client closes, play waits five seconds for the game server
 to save, then stops the programs in reverse order. `d3sanctuary stop` stops the client and the programs the same way.
 
