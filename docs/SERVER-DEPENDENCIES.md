@@ -63,7 +63,7 @@ The [walk fixture](MANAGEMENT.md) uses point occupancy on a flat grid. Continuou
 
 ## Hybrid actor lifecycle at ad7c5447
 
-These anchors refer to the newer hybrid checkout. The [host implementation](../experiments/headless/actor_host.cpp) supplies a narrow lifecycle around the recovered functions.
+These anchors refer to the newer hybrid checkout. The [host implementation](../game/actor_host.cpp) supplies a narrow lifecycle around the recovered functions.
 
 | Phase | Evidence | Consequence |
 |---|---|---|
@@ -132,4 +132,4 @@ At `ad7c5447`, the [offline executable](HYBRID.md#desktop-link-and-inventory) ex
 | Difficulty | Game.cpp level lookup, damage and reward scalars, ActorCommon.cpp health scalar | A two-row synthetic table reached through GlobalSNO. Fast reads pin the record for the session. |
 | Salvage | Game balance ID map lookup, row address calculation and Salvage.cpp treasure class selection | The index covers two synthetic items. Missing IDs return null. The fixture supplies quality and skips affixes and crafting. Inventory eligibility and socket rules remain open. |
 
-The [binary descriptor adapter](../experiments/headless/binary_tables.hpp) supplies a small interface for the recovered binary read methods. The source selector pulls table metadata from GameBalanceDefinition.cpp and the desktop overlay gives the merged-offset map pointer-width values on Windows. Both tested tables contain flat rows. Nested allocation, merged offsets and arbitrary game definitions are unverified.
+The [binary descriptor adapter](../game/binary_tables.hpp) supplies a small interface for the recovered binary read methods. The source selector pulls table metadata from GameBalanceDefinition.cpp and the desktop overlay gives the merged-offset map pointer-width values on Windows. Both tested tables contain flat rows. Nested allocation, merged offsets and arbitrary game definitions are unverified.

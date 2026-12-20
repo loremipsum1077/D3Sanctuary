@@ -7,7 +7,7 @@ will drive it through the JSON events below.
 ## Setup
 
 Build the programs from your own copies first ([PC compatibility](PC-COMPATIBILITY.md#playing-with-the-pc-client)):
-the login server (`bgs/`), the full-link game server (`experiments/headless/link_full.py`) and the guarded launcher
+the login server (`bgs/`), the full-link game server (`game/link_full.py`) and the guarded launcher
 (`tools/d3-local-launch`). Then write `play.json` in the data folder. Every path is absolute.
 
 ```json
