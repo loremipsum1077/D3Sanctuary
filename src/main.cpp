@@ -2,6 +2,7 @@
 #include "play/bugreport.hpp"
 #include "gateway/serve.hpp"
 #include "tls/schannel.hpp"
+#include "../bgs/server.hpp"
 #include "storage/storage.hpp"
 #include "definitions/registry.hpp"
 #include "world.hpp"
@@ -518,6 +519,18 @@ int main(int argc, char** argv) {
 #endif
     // Internal: play starts this program again as the PC gateway.
     if (argc > 1 && fs::path(argv[1]) == "gateway") return gateway_main(argc, argv);
+    // Internal: play starts this program again as the login server.
+    if (argc > 1 && fs::path(argv[1]) == "login") {
+        std::vector<std::string> args{"d3sanctuary login"};
+        for (int i = 2; i < argc; ++i) {
+            const auto text = fs::path(argv[i]).u8string();
+            args.emplace_back(text.begin(), text.end());
+        }
+        std::vector<char*> pointers;
+        for (auto& arg : args) pointers.push_back(arg.data());
+        pointers.push_back(nullptr);
+        return bgs::server::main_entry(static_cast<int>(args.size()), pointers.data());
+    }
 #ifdef _WIN32
     // Internal: play starts this program again as the TLS front.
     if (argc > 1 && fs::path(argv[1]) == "tls") return tls_main(argc, argv);

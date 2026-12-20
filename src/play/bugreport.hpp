@@ -121,7 +121,7 @@ inline std::string write_bug_report(const fs::path& root, const std::string& abo
         try {
             const auto bytes = data::read_file(fs::absolute(root / "play.json"), 1 << 20);
             const auto json = data::JsonParser(bytes).parse();
-            for (const char* key : {"Checkout", "Client", "GameData", "Decomp", "Python", "LoginServer", "GameServer",
+            for (const char* key : {"Checkout", "Client", "GameData", "Decomp", "Python", "GameServer",
                                     "Launcher"})
                 if (json.has(key)) setup += std::string(key) + ": " + redact(json.text(key)) + "\n";
         } catch (const std::exception&) {

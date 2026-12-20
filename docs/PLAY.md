@@ -7,7 +7,7 @@ will drive it through the JSON events below.
 ## Setup
 
 Build the programs from your own copies first ([PC compatibility](PC-COMPATIBILITY.md#playing-with-the-pc-client)):
-the login server (`bgs/`), the full-link game server (`game/link_full.py`) and the guarded launcher
+the full-link game server (`game/link_server.py ... --full`) and the guarded launcher
 (`tools/d3-local-launch`). Then write `play.json` in the data folder. Every path is absolute.
 
 ```json
@@ -27,7 +27,7 @@ the login server (`bgs/`), the full-link game server (`game/link_full.py`) and t
 | GameData | The Switch game data folder that the game server reads. |
 | Decomp | The NSDiablo3Decomp checkout, for the attribute table the gateway reads. |
 | Python | Optional, default `python`. |
-| LoginServer, GameServer, Launcher | Optional. By default `bgs/build/Release/bgs_server.exe`, `build/desktop/full/d3_full_server.exe` and `build/local-launch/Release/d3-local-launch.exe` under Checkout. |
+| GameServer, Launcher | Optional. By default `build/desktop/full/d3_full_server.exe` and `build/local-launch/Release/d3-local-launch.exe` under Checkout. |
 
 The first run makes the message tables and the PC actor list in `generated/` from your own game server and client,
 which takes a few minutes. They are made again when either program changes.
@@ -43,7 +43,7 @@ The programs start in this order. Each must accept a connection on its port befo
 
 | Id | Program | Port | Port with `--port-base N` |
 |---|---|---|---|
-| login | `bgs_server`, which also serves the web login page on the web port | 11190, web 40100 | N+1, web N+2 |
+| login | `d3sanctuary login` (this program; the same code as `bgs_server`), which also serves the web login page on the web port | 11190, web 40100 | N+1, web N+2 |
 | tls | `bgs/tls_front.py` | 1119 | N |
 | game | `d3_full_server` | 6666 | N+4 |
 | gateway | `d3sanctuary gateway` (this program) | 6665 | N+3 |

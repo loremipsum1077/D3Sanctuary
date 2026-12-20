@@ -523,7 +523,7 @@ class Management(unittest.TestCase):
         client.write_bytes(b"not the game")
         config = {"Schema": 1, "Checkout": str(checkout), "Client": str(client),
                   "GameData": str(self.root / "switch"), "Decomp": str(decomp), "Python": sys.executable,
-                  "LoginServer": FAKE, "GameServer": FAKE, "Launcher": FAKE}
+                  "GameServer": FAKE, "Launcher": FAKE}
         config.update(overrides)
         (self.root / "play.json").write_text(json.dumps(config), encoding="utf-8")
 
