@@ -467,13 +467,14 @@ inline std::vector<uint8_t> default_account_digest() {
 // We send an empty hero list (new account -> empty character screen).
 inline std::vector<uint8_t> build_initial_login_notification(const EntityId &account_id,
                                                              const EntityId &game_account_id,
-                                                             uint32_t service_id) {
+                                                             uint32_t service_id,
+                                                             const std::vector<uint8_t>& hero_digests = {}) {
     // InitialLoginData has seven REQUIRED fields (proto2); if any is missing the
     // client's parser rejects the whole message and silently stays on the dialog.
     // Empty sub-messages satisfy the ones whose own fields are all optional/repeated.
     ProtoWriter login_data;
     login_data.message_field(1, std::vector<uint8_t>{});   // game_account_settings (all optional)
-    login_data.message_field(2, empty_hero_digest_list()); // hero_digests (empty list = no heroes)
+    login_data.message_field(2, hero_digests); // HeroDigestListResponse
     login_data.message_field(3, default_account_digest()); // account_digest (has required fields)
     login_data.message_field(4, std::vector<uint8_t>{});   // guilds (empty GuildInfoList)
     login_data.message_field(5, std::vector<uint8_t>{});   // guild_invites (empty InviteInfoList)

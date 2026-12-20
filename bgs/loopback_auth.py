@@ -6,7 +6,10 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-WORD_FILTERS = bytes.fromhex("0a0b0a03666f6f1204283f2129")
+WORD_FILTERS = bytes.fromhex(
+    "0a0b0a036261641204283f2129"
+    "0a100a0872657365727665641204283f2129"
+)
 RESOURCE = (
     b"ZpmC"
     + bytes(4)

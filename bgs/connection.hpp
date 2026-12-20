@@ -9,6 +9,7 @@
 // is logged (service hash + method) so a capture reveals what to implement next.
 #pragma once
 #include "bgs.hpp"
+#include "heroes.hpp"
 #include "websocket.hpp"
 #include <cstdint>
 #include <ctime>
@@ -21,6 +22,7 @@ namespace bgs {
 
 class Session {
 public:
+    explicit Session(HeroStore* heroes = nullptr) : heroes_(heroes ? heroes : &local_heroes_) {}
     // Optional sink for human-readable progress lines (service/method seen, etc.).
     std::function<void(const std::string &)> log = [](const std::string &) {};
 
@@ -285,8 +287,7 @@ private:
     }
 
     // GameUtilities.ProcessClientRequest (method 1): the client wraps a D3 message
-    // in here. We log the D3 message id and answer the hero-list request (id 0)
-    // with an empty hero digest list so the client reaches the character screen;
+    // in here. We answer hero creation (id 1) and hero-list requests (id 0);
     // other ids get an empty CustomMessage for now so the client is not left
     // waiting while we learn which ones it needs.
     std::vector<uint8_t> handle_process_client_request(const Message &msg) {
@@ -297,7 +298,19 @@ private:
                       static_cast<long long>(req.msg_id));
         if (req.msg_id != 270) log(buf);
         std::vector<uint8_t> d3_reply;
-        if (req.msg_id == 0) d3_reply = empty_hero_digest_list();
+        if (req.msg_id == 0) d3_reply = heroes_->digest_list();
+        if (req.msg_id == 1) {
+            try {
+                auto id = heroes_->create(req.payload);
+                ProtoWriter created;
+                created.varint_field(1, id); // CreateHeroResponse.hero_id
+                d3_reply = created.take();
+                log("  -> CreateHeroResponse and saved hero");
+            } catch (const std::exception&) {
+                log("  -> rejected invalid create-hero request");
+                return ws::encode(ws::Binary, build_response(msg.header, {}, 1));
+            }
+        }
         if (req.msg_id == 6) {
             initial_login_requested_ = true;
             d3_reply = initial_login_queued_response(kInitialLoginServiceId);
@@ -367,10 +380,10 @@ private:
             else request.skip(type);
         }
         const uint8_t empty_sha256[] = {
-            0xd7,0x63,0xd8,0xdd,0xf7,0x95,0xd9,0x94,
-            0x62,0xd1,0x1f,0xa6,0x1e,0x47,0x7e,0x2d,
-            0x3d,0x2b,0x83,0x33,0x9f,0x43,0x59,0x18,
-            0x2d,0x14,0xe0,0x6b,0x0d,0xc5,0x4c,0xd8
+            0x42,0xc8,0xea,0x1e,0xcd,0x26,0x83,0xb0,
+            0x72,0x16,0x43,0x0d,0xac,0x86,0xc1,0xeb,
+            0x24,0xcc,0x8a,0xbf,0x51,0x45,0x57,0x67,
+            0x13,0x1d,0x14,0x82,0xaf,0xe1,0xe4,0xd0
         };
         ProtoWriter handle;
         handle.fixed32_field(1, 1);
@@ -383,14 +396,15 @@ private:
 
     // Builds the OnNotificationReceived(InitialLoginData) push frame.
     std::vector<uint8_t> build_initial_login_push() {
-        log("  -> OnNotificationReceived(InitialLoginData, empty hero list)");
+        log("  -> OnNotificationReceived(InitialLoginData)");
         EntityId account_id = make_account_id(1);
         EntityId game_account_id = make_game_account_id(1);
         auto notif = ws::encode(
             ws::Binary, build_request(service_hash::kNotificationListener,
                                       /*OnNotificationReceived*/ 1, server_token_,
                                       build_initial_login_notification(account_id, game_account_id,
-                                                                       kInitialLoginServiceId)));
+                                                                       kInitialLoginServiceId,
+                                                                       heroes_->digest_list())));
         server_token_ += 2;
         return notif;
     }
@@ -403,6 +417,8 @@ private:
         return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
     }
 
+    HeroStore local_heroes_;
+    HeroStore* heroes_;
     std::vector<uint8_t> in_;
     uint32_t session_counter_ = 0;
     std::vector<uint8_t> session_key_;

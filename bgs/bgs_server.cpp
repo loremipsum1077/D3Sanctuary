@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -52,8 +53,8 @@ bool send_all(Socket s, const uint8_t *data, size_t n) {
     return true;
 }
 
-void serve(Socket client) {
-    bgs::Session session;
+void serve(Socket client, bgs::HeroStore& heroes) {
+    bgs::Session session(&heroes);
     session.log = [](const std::string &m) { std::printf("[bgs] %s\n", m.c_str()); };
     // Opt-in body logging for a controlled local capture (set BGS_DUMP=1). Off
     // otherwise, since bodies can contain what a player typed.
@@ -71,8 +72,16 @@ void serve(Socket client) {
 } // namespace
 
 int main(int argc, char **argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     unsigned short port = 1119;
     if (argc > 1) port = static_cast<unsigned short>(std::atoi(argv[1]));
+    const char* hero_path = std::getenv("BGS_HERO_STORE");
+    if (hero_path && *hero_path && !std::filesystem::path(hero_path).is_absolute()) {
+        std::fprintf(stderr, "BGS_HERO_STORE must be an absolute scratch path\n");
+        return 1;
+    }
+    bgs::HeroStore heroes(hero_path && *hero_path ? std::filesystem::path(hero_path)
+                                                : std::filesystem::path{});
 
 #ifdef _WIN32
     WSADATA wsa;
@@ -106,7 +115,9 @@ int main(int argc, char **argv) {
         Socket client = accept(listener, nullptr, nullptr);
         if (client == kInvalid) continue;
         std::printf("[bgs] client connected\n");
-        serve(client);
-        close_socket(client);
+        std::thread([client, &heroes] {
+            serve(client, heroes);
+            close_socket(client);
+        }).detach();
     }
 }
