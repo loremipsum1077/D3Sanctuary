@@ -205,9 +205,11 @@ int main() {
         CHECK(!s.closed());
     }
 
-    // --- the real captured Logon: ack + offline OnLogonComplete(success) ---
+    // --- the real captured Logon: ack + OnExternalChallenge(web-auth URL) ---
     // Body bytes are the exact AuthenticationService.Logon request a real client
     // sent (program "D3", platform "Wn64", locale "enUS", version, metrics blob).
+    // The 2.8 client needs the web-auth round trip, so Logon answers NoData and
+    // pushes the external challenge; the logon is completed on VerifyWebCredentials.
     {
         Session s;
         std::vector<std::string> seen;
@@ -254,33 +256,28 @@ int main() {
         CHECK(ack.header.service_id == kResponseServiceId);
         CHECK(ack.header.token == 1);
 
-        // Second frame: a server-initiated OnLogonComplete call to the client.
+        // Second frame: a server-initiated OnExternalChallenge call to the client,
+        // on ChallengeNotify (method 3), carrying the login URL in field 3 (the
+        // field the 2.8 client reads).
         std::vector<uint8_t> rest(reply.begin() + u1, reply.end());
         ws::Frame f2; size_t u2 = 0;
         CHECK(ws::decode(rest, f2, u2));
         CHECK(f2.opcode == ws::Binary);
         Message call = parse_message(f2.payload);
         CHECK(call.header.service_id == 0); // a request, not a response
-        CHECK(call.header.method_id == 5);  // OnLogonComplete
+        CHECK(call.header.method_id == 3);  // OnExternalChallenge
         CHECK(call.header.service_hash.has_value() &&
-              call.header.service_hash.value() == service_hash::kAuthClient);
-        // LogonResult.error_code (field 1) must be 0 (success).
-        ProtoReader lr(call.body);
-        bool ok = false;
-        while (!lr.done()) {
-            WireType wt; uint32_t f = lr.tag(wt);
-            if (f == 1 && wt == WireType::Varint) ok = lr.varint() == 0;
-            else lr.skip(wt);
+              call.header.service_hash.value() == service_hash::kChallengeNotify);
+        // ChallengeExternalRequest.challenge_url (field 3) must carry the login URL.
+        ProtoReader cr(call.body);
+        std::string challenge_url;
+        while (!cr.done()) {
+            WireType wt; uint32_t f = cr.tag(wt);
+            if (f == 3 && wt == WireType::Bytes) challenge_url = cr.str();
+            else cr.skip(wt);
         }
-        CHECK(ok);
-
-        // Third frame: OnGameAccountSelected (method 14).
-        std::vector<uint8_t> rest3(rest.begin() + u2, rest.end());
-        ws::Frame f3; size_t u3 = 0;
-        CHECK(ws::decode(rest3, f3, u3));
-        Message ga = parse_message(f3.payload);
-        CHECK(ga.header.method_id == 14);
-        CHECK(ga.header.service_hash.value() == service_hash::kAuthClient);
+        CHECK(!challenge_url.empty());
+        CHECK(challenge_url.find("/battlenet/login") != std::string::npos);
     }
 
     // --- VerifyWebCredentials: ack + OnLogonComplete(success) + OnGameAccountSelected ---

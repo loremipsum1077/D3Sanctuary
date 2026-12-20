@@ -37,8 +37,11 @@ constexpr uint32_t kGameUtilities = 0x3FC1274D;       // bnet.protocol.game_util
 constexpr uint32_t kNotificationListener = 0xE1CB2EA8; // bnet.protocol.notification.NotificationListener
                                                        // (the listener the server pushes to on the client)
 constexpr uint32_t kNotificationService = 0x0CBE3C43;  // bnet.protocol.notification.NotificationService
-constexpr uint32_t kChallengeListener = 0x9431013E;    // bnet.protocol.challenge.ChallengeListener
-                                                       // (the listener the server pushes the web-auth challenge to)
+constexpr uint32_t kChallengeNotify = 0xBBDA171F;      // bnet.protocol.challenge.ChallengeNotify
+                                                       // (the listener the retail client actually imports for the
+                                                       //  web-auth challenge; OnExternalChallenge = method 3)
+constexpr uint32_t kChallengeListener = 0x9431013E;    // bnet.protocol.challenge.ChallengeListener (unused by the
+                                                       // retail client; kept for reference)
 }
 
 // A response carries this value in Header.service_id instead of a target service.
@@ -48,6 +51,7 @@ struct Header {
     uint32_t service_id = 0;
     uint32_t method_id = 0;
     uint32_t token = 0;
+    std::optional<uint64_t> object_id; // 4 (listener instance to call back on)
     uint32_t size = 0; // body length in bytes
     std::optional<uint32_t> status;
     std::optional<uint32_t> service_hash;
@@ -57,6 +61,7 @@ struct Header {
         w.varint_field(1, service_id);
         if (method_id) w.varint_field(2, method_id);
         w.varint_field(3, token);
+        if (object_id) w.varint_field(4, *object_id);
         w.varint_field(5, size);
         if (status) w.varint_field(6, *status);
         if (service_hash) w.fixed32_field(11, *service_hash);
@@ -73,6 +78,7 @@ struct Header {
                 case 1: h.service_id = static_cast<uint32_t>(r.varint()); break;
                 case 2: h.method_id = static_cast<uint32_t>(r.varint()); break;
                 case 3: h.token = static_cast<uint32_t>(r.varint()); break;
+                case 4: h.object_id = r.varint(); break;
                 case 5: h.size = static_cast<uint32_t>(r.varint()); break;
                 case 6: h.status = static_cast<uint32_t>(r.varint()); break;
                 case 11: h.service_hash = r.fixed32(); break;
@@ -237,10 +243,15 @@ struct LogonResult {
 struct ChallengeExternalRequest {
     std::string payload_type;
     std::string payload;
+    // The 2.8 retail client reads the login URL from field 3, not the 2.7.4
+    // `payload` (field 2). Set this to the same URL so the in-client web-auth
+    // fetches our local login form. Left empty it is omitted.
+    std::string challenge_url;
     std::vector<uint8_t> serialize() const {
         ProtoWriter w;
         w.string_field(1, payload_type);
         w.string_field(2, payload);
+        if (!challenge_url.empty()) w.string_field(3, challenge_url);
         return w.take();
     }
 };

@@ -33,7 +33,7 @@ public:
     // The web-auth login URL pushed to the client after Logon. It points at a page
     // we serve on loopback; the client opens it to complete its credential step.
     // The server may override it (e.g. from an environment variable) before use.
-    std::string web_auth_url = "http://127.0.0.1:40100/bnet/login";
+    std::string web_auth_url = "http://127.0.0.1:40100/battlenet/login";
 
     // True once the peer should be disconnected (bad handshake or a close frame).
     bool closed() const { return closed_; }
@@ -143,9 +143,12 @@ private:
                 std::snprintf(t, sizeof(t), "%02x", c);
                 h += t;
             }
-            char head[96];
-            std::snprintf(head, sizeof(head), "body 0x%08X/%u (%zu bytes): ", hash,
-                          msg.header.method_id, msg.body.size());
+            char head[128];
+            std::snprintf(head, sizeof(head),
+                          "body 0x%08X/%u tok=%u obj=%lld (%zu bytes): ", hash,
+                          msg.header.method_id, msg.header.token,
+                          msg.header.object_id ? (long long)*msg.header.object_id : -1,
+                          msg.body.size());
             log(std::string(head) + h);
         }
         if (hash == service_hash::kConnection && msg.header.method_id == 1)
@@ -195,24 +198,30 @@ private:
         return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
     }
 
-    // AuthenticationService.Logon. The retail client can be driven two ways here:
-    // a web-auth challenge (ChallengeListener.OnExternalChallenge), or an immediate
-    // offline accept. In testing the challenge path stalled (the client acks it and
-    // waits on the Battle.net Agent, which talks to the real service), while pushing
-    // OnLogonComplete directly got furthest (the client reaches "Connected" and goes
-    // on to GetAccountState/CreateSession). So this offline server accepts straight
-    // away: answer the Logon RPC (NoData), then push OnLogonComplete(success) and
-    // OnGameAccountSelected. No credential is checked and none is needed.
+    // AuthenticationService.Logon. The 2.8 retail client requires a web-auth round
+    // trip: acknowledge the Logon RPC (NoData), then push the external challenge
+    // (ChallengeNotify.OnExternalChallenge) carrying the login URL. The client fetches
+    // that URL (our loopback login form), posts its credentials, and calls
+    // VerifyWebCredentials, which is where the logon is completed. No real credential
+    // is checked; the form accepts any throwaway value.
     std::vector<uint8_t> handle_logon(const Message &msg) {
-        log("AuthenticationService.Logon -> NoData + OnLogonComplete + OnGameAccountSelected");
         auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
-        auto done = complete_logon();
-        out.insert(out.end(), done.begin(), done.end());
+        log("AuthenticationService.Logon -> NoData + OnExternalChallenge(" + web_auth_url + ")");
+        ChallengeExternalRequest ch;
+        ch.payload_type = "web_auth_url";
+        ch.payload = web_auth_url;
+        ch.challenge_url = web_auth_url; // 2.8 client reads the URL from field 3
+        auto call = ws::encode(
+            ws::Binary, build_request(service_hash::kChallengeNotify,
+                                      /*OnExternalChallenge*/ 3, server_token_,
+                                      ch.serialize()));
+        server_token_ += 2;
+        out.insert(out.end(), call.begin(), call.end());
         return out;
     }
 
-    // Pushes OnLogonComplete(success) + OnGameAccountSelected to the client. Shared
-    // by the direct Logon path and the VerifyWebCredentials path.
+    // Pushes OnLogonComplete(success) + OnGameAccountSelected to the client, called
+    // from the VerifyWebCredentials path once the client finishes its web login.
     std::vector<uint8_t> complete_logon() {
         std::vector<uint8_t> out;
         LogonResult result;
@@ -223,15 +232,16 @@ private:
         result.available_region.push_back(1);
         result.connected_region = 1;
         result.geoip_country = "US";
+        GameAccountSelectedRequest sel;
+        sel.result = 0;
+        sel.game_account = {0x200000000ULL, 1};
+
         auto complete = ws::encode(
             ws::Binary, build_request(service_hash::kAuthClient, /*OnLogonComplete*/ 5,
                                       server_token_, result.serialize()));
         server_token_ += 2;
         out.insert(out.end(), complete.begin(), complete.end());
 
-        GameAccountSelectedRequest sel;
-        sel.result = 0;
-        sel.game_account = {0x200000000ULL, 1};
         auto sel_call = ws::encode(
             ws::Binary, build_request(service_hash::kAuthClient,
                                       /*OnGameAccountSelected*/ 14, server_token_,
