@@ -55,7 +55,7 @@ Read the [implementation plan](docs/PLAN.md) and the [repository rules](AGENTS.m
 
 ## License
 
-Licensed under [GPL-2.0](LICENSE).
+Licensed under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later), the same license as NSD3Recomp, so code can move between the two.
 
 The license covers only the code written in this repository. It grants nothing for Diablo III, its data, its assets or the recovered game code in other repositories, which stay the property of their owners.
 
