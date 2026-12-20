@@ -34,6 +34,9 @@
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 extern char** environ;
 #endif
 
@@ -282,6 +285,23 @@ inline sockaddr_in loopback(uint16_t port) {
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     address.sin_port = htons(port);
     return address;
+}
+
+// The path of this program, to start it again in another mode.
+inline fs::path self_path() {
+#ifdef _WIN32
+    std::wstring path(32768, L'\0');
+    path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    return path;
+#elif defined(__APPLE__)
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string path(size, '\0');
+    if (_NSGetExecutablePath(path.data(), &size) != 0) throw std::runtime_error("cannot find this program");
+    return fs::canonical(path.c_str());
+#else
+    return fs::read_symlink("/proc/self/exe");
+#endif
 }
 
 // True when something accepts connections on the loopback port.

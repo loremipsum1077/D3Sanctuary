@@ -29,8 +29,8 @@ the login server (`bgs/`), the full-link game server (`game/link_full.py`) and t
 | Python | Optional, default `python`. |
 | LoginServer, GameServer, Launcher | Optional. By default `bgs/build/Release/bgs_server.exe`, `build/desktop/full/d3_full_server.exe` and `build/local-launch/Release/d3-local-launch.exe` under Checkout. |
 
-The first run makes the message tables in `generated/` from your own game server and client, which takes a few
-minutes. They are made again when either program changes.
+The first run makes the message tables and the PC actor list in `generated/` from your own game server and client,
+which takes a few minutes. They are made again when either program changes.
 
 ## Running
 
@@ -47,7 +47,7 @@ The programs start in this order. Each must accept a connection on its port befo
 | login | `bgs_server` | 11190 | N+1 |
 | tls | `bgs/tls_front.py` | 1119 | N |
 | game | `d3_full_server` | 6666 | N+4 |
-| gateway | `tools/pc_gateway.py` | 6665 | N+3 |
+| gateway | `d3sanctuary gateway` (this program) | 6665 | N+3 |
 | client | `d3-local-launch`, then the client it starts | | |
 
 `--port-base` needs `--no-client`, because the client always connects to 1119. Every program runs hidden, with its

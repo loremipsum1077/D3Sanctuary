@@ -491,11 +491,15 @@ class Management(unittest.TestCase):
         self.call("stop", "stopped")
 
     # play: stand-ins for every program, so no game files are needed.
+    # The smallest message table the gateway accepts.
+    TABLE = ("hash\t1\ntype\t0\tDT_INT\t0\ntype\t1\tRequiredMessageHeader\t1\n"
+             "field\t0\t1\t0\t0\t10\t17\t-1\t0\t0\nfield\t0\t1\t0\t0\t0\t0\t-1\t0\t0\n")
     LISTENER = (
         "import socket, sys\n"
+        f"TABLE = {TABLE!r}\n"
         "args = sys.argv[1:]\n"
-        "if sys.argv[0].endswith('pc_messages.py'):\n"
-        "    open(args[1], 'w').write('fake\\n'); sys.exit(0)\n"
+        "if sys.argv[0].endswith(('pc_messages.py', 'pc_actors.py')):\n"
+        "    open(args[1], 'w').write(TABLE); sys.exit(0)\n"
         "port = int(args[args.index('--listen' if '--listen' in args else '--port') + 1])\n"
         "s = socket.socket()\n"
         "if sys.platform != 'win32': s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
@@ -505,13 +509,14 @@ class Management(unittest.TestCase):
     def play_setup(self, **overrides):
         self.call("setup", "configured")
         checkout = self.root / "checkout"
-        for script in ("bgs/loopback_auth.py", "bgs/tls_front.py", "tools/pc_gateway.py", "tools/pc_messages.py"):
+        for script in ("bgs/loopback_auth.py", "bgs/tls_front.py", "tools/pc_messages.py", "tools/pc_actors.py"):
             (checkout / script).parent.mkdir(parents=True, exist_ok=True)
             (checkout / script).write_text(self.LISTENER, encoding="utf-8")
         decomp = self.root / "decomp"
         attributes = decomp / "src/X/Common/Attributes/FastAttributeDefs.inc"
         attributes.parent.mkdir(parents=True)
-        attributes.write_text("// fixture\n")
+        attributes.write_text('    { 1, FastAttribValue(0), -1, 1, 1, "", "", "Fixture", '
+                              'AttributeCompressorBoundedInt::Register(-1, 4), 0 },\n')
         (self.root / "switch").mkdir()
         client = self.root / "pc" / "x64" / "Diablo III64.exe"
         client.parent.mkdir(parents=True)

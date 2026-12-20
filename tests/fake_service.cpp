@@ -16,7 +16,9 @@ using namespace sanctuary::play;
 
 int main(int argc, char** argv) {
     if (const auto file = sanctuary::environment_path("D3_WRITE_MESSAGES"); !file.empty()) {
-        std::ofstream(file) << "fake\n";
+        // The smallest message table the gateway accepts.
+        std::ofstream(file) << "hash\t1\ntype\t0\tDT_INT\t0\ntype\t1\tRequiredMessageHeader\t1\n"
+                               "field\t0\t1\t0\t0\t10\t17\t-1\t0\t0\nfield\t0\t1\t0\t0\t0\t0\t-1\t0\t0\n";
         return 0;
     }
     for (int i = 1; i < argc; ++i)

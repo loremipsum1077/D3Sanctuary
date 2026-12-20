@@ -229,9 +229,10 @@ private:
         start("game", {config_.game_server, config_.game_data},
               {{"D3_DATA_DIR", utf8(data)}, {"D3_SERVE_PORT", number(ports_.game)}}, ports_.game, 600s,
               config_.game_server.parent_path());
-        start("gateway", {config_.python, scripts / "tools/pc_gateway.py", tables_ / "console-messages.tsv",
-                          tables_ / "messages.tsv", attributes(), "--port", number(ports_.gateway), "--server",
-                          number(ports_.game), "--install", install()},
+        // The gateway is this program, started again in gateway mode.
+        start("gateway", {self_path(), "gateway", "--console", tables_ / "console-messages.tsv", "--pc",
+                          tables_ / "messages.tsv", "--attributes", attributes(), "--actors", tables_ / "pc-actors.txt",
+                          "--port", number(ports_.gateway), "--server", number(ports_.game)},
               {}, ports_.gateway, 120s);
 
         std::optional<Watched> client;
@@ -294,8 +295,8 @@ private:
         };
         need(config_.login_server, "program_missing", "login");
         need(config_.game_server, "program_missing", "game");
-        for (const char* script : {"bgs/loopback_auth.py", "bgs/tls_front.py", "tools/pc_gateway.py",
-                                   "tools/pc_messages.py"})
+        for (const char* script : {"bgs/loopback_auth.py", "bgs/tls_front.py", "tools/pc_messages.py",
+                                   "tools/pc_actors.py"})
             need(config_.checkout / script, "program_missing", "scripts");
         need(attributes(), "decomp_missing", "gateway");
         if (!fs::is_directory(config_.game_data)) throw Failure("game_data_missing", 3, "game");
@@ -334,10 +335,14 @@ private:
         const auto server_size = fs::file_size(config_.game_server);
         const auto server_time = static_cast<long long>(fs::last_write_time(config_.game_server).time_since_epoch().count());
         const std::string stamp = client_hash_ + " " + std::to_string(static_cast<unsigned long long>(server_size)) + " " + std::to_string(server_time);
-        if (fs::is_regular_file(console) && fs::is_regular_file(pc) && read_text(stamp_file) == stamp) return;
+        const auto actors = tables_ / "pc-actors.txt";
+        if (fs::is_regular_file(console) && fs::is_regular_file(pc) && fs::is_regular_file(actors) &&
+            read_text(stamp_file) == stamp)
+            return;
         step("tables", "Preparing the message tables (first run, takes a few minutes)");
         fs::remove(console);
         fs::remove(pc);
+        fs::remove(actors);
         Job job;
         {
             Child writer({{config_.game_server, config_.game_data}, config_.game_server.parent_path(),
@@ -349,7 +354,12 @@ private:
                       config_.checkout / "tools", {}, logs_ / "tables-pc.log"},
                      job);
         wait_out(reader, 300s, "tables");
-        if (!fs::is_regular_file(console) || !fs::is_regular_file(pc)) throw Failure("tables_failed", 6, "tables");
+        Child lister({{config_.python, config_.checkout / "tools/pc_actors.py", install(), actors},
+                      config_.checkout / "tools", {}, logs_ / "tables-actors.log"},
+                     job);
+        wait_out(lister, 300s, "tables");
+        if (!fs::is_regular_file(console) || !fs::is_regular_file(pc) || !fs::is_regular_file(actors))
+            throw Failure("tables_failed", 6, "tables");
         std::ofstream(stamp_file, std::ios::binary | std::ios::trunc) << stamp;
     }
 
