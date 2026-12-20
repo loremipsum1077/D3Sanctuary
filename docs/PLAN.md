@@ -1,46 +1,46 @@
-# Roadmap for an independent dedicated server
+# Plan
 
-The first playable milestone is one disposable guest entering a private world, moving and leaving cleanly on loopback. Build the simulation in D3Sanctuary. Target the Windows retail client first. Develop the PC adapter and server core in parallel. Track macOS compatibility separately.
+D3Sanctuary lets the Windows PC client (2.8.0.99920) play locally against the game logic recovered from the
+Nintendo Switch 2.7.7 release, like the console's offline mode. The start of Act I is playable. Before more
+play testing, the foundation is being made solid, in the spirit of LocalExile. What works now is in the
+[status](status/README.md).
 
 ## Project boundaries
 
 | Project | Responsibility |
 |---|---|
-| NSDiablo3Decomp | Primary source of evidence about 2.7.7 server behavior, data dependencies and ordering. Record findings in the [dependency map](SERVER-DEPENDENCIES.md). |
-| NSD3Recomp | Optional comparison for native platform behavior and headless tests. Its PS4-backed empty-world probe at revision `18c0bbbf` reports 120 ticks. We have not independently reproduced it here. |
-| D3Sanctuary | Own the C++ simulation, data interfaces, session handling, persistence and [management CLI](MANAGEMENT.md). Build and test with synthetic inputs in a standalone checkout. |
-| D3TownPortal | Separate launcher. Manage installation and processes through the CLI. Enable Play only for a verified client and ready world. |
+| NSDiablo3Decomp | The recovered Switch 2.7.7 code that the full-link game server compiles, and evidence about server behavior and data. Record findings in the [dependency map](SERVER-DEPENDENCIES.md). |
+| NSD3Recomp | Optional comparison only. Never copy its code here: it is GPL-3.0-or-later. |
+| D3Sanctuary | The login server, the game server host, the PC gateway, the saves and the [management CLI](MANAGEMENT.md). |
+| D3TownPortal | The separate launcher. It drives Sanctuary only through the CLI. |
 
-The default build stays independent. The optional [hybrid probe](HYBRID.md) compiles selected server files directly from a local Decomp checkout. No target requires Recomp. Follow [repository rules](../AGENTS.md). Keep recovered code, generated bindings, private data and Recomp implementation out of this tree.
+Follow the [repository rules](../AGENTS.md). Keep recovered code, generated bindings, game data and saves out of
+this tree.
 
-## Hybrid integration track
+## Roadmap
 
-The Windows probe now runs recovered encounter, timer, data array and network lifecycle code in a synthetic world. The [timer integration](HYBRID.md) uses a host allocator and a single game context. The [queue driver and actor lookups](HYBRID.md#actor-lifecycle-and-update-queue) now run against host-created actors. The [attribute engine](HYBRID.md#recovered-attributes) uses recovered pooled storage and 18 reviewed formulas. [Health and resource updates](HYBRID.md#health-and-resource-updates) now run on the recovered queue. A [synthetic duel](HYBRID.md#synthetic-duel) exercises physical damage, regeneration, damage reduction and two deaths. Use this duel as a regression test while expanding whole-file compilation. Keep the standalone tests as controls. Evaluate each additional subsystem with a compile check, a link check and an observed behavior before using it in a larger simulation.
+1. **Tell the truth in the docs.** One [status file per area](status/README.md), this short plan, and the bring-up
+   history in [HYBRID](HYBRID.md). *Done.*
+2. **SQLite saves.** `auth.db` and `characters.db` built from SQL in git, with a versioned updater, shared safely by
+   the login server and the game server, and consistent backups ([DATABASES](DATABASES.md)). *Done, checked in game
+   on the test PC.*
+3. **One way to start everything.** A `d3sanctuary play` command that starts the TLS front, login server, game
+   server and gateway in order, waits for each, starts the guarded client and stops everything when it exits.
+   Port base and session options, JSON events for TownPortal, a `logs/` folder and a redacted bug report. Refuse any
+   client other than 2.8.0.99920.
+4. **Make the server a real target.** Move the full-link server out of `experiments/`, track the generated stubs
+   that play reaches, move the TLS front and the gateway into the native build, run the synthetic tests and SQL
+   checks in CI, and add an end-to-end smoke test on the test PC. Play testing resumes here.
+5. **TownPortal at Waypoint parity.** Play, Logs, Accounts and Backups pages over the CLI, then Versions and release
+   downloads.
+6. **More than one player.** Local accounts at login, one game server process per game, then two clients in one
+   party.
+7. **Releases.** Packages with the native servers and SHA-256 sums, nothing from the game.
 
-## Next engineering priorities
+## Client compatibility
 
-1. **Compile complete server files.** The [135-file survey](HYBRID.md#compile-survey) produced x64 objects for 132 unchanged server sources with desktop headers and three more with temporary source ports. The [desktop link](HYBRID.md#desktop-link-and-inventory) runs nine complete server units with twelve Common and Sigma units. The fixture reads two game balance schemas through recovered descriptor methods and uses inherited actor tags for broadcasts. The [bulk link](HYBRID.md#bulk-link-inventory) compiles all 431 translation units across Server, Common, Sigma and BlizzardCore with the desktop overlay. The timing adapter brings the unresolved count to 867. The [full link](HYBRID.md#full-link-and-first-boot) has no unresolved symbols and boots the original server into a populated starting world when given 2.7.7 data. A [synthetic guest](HYBRID.md#synthetic-guest) joins through the original listener, moves, leaves and rejoins with its saved hero. Keep Nintendo support limited to services exercised by the headless runtime. Test each adapter separately.
-2. **Read PC data locally.** The [CASC inventory](../tools/data_inventory.py) checks the active Windows build against the local configuration and counts data files. Next decode one scene and its navigation records. Verify the build and schema, reject mismatches and test with synthetic records. Keep installation data local.
-3. **Build the PC message adapter.** The [private PC protobuf target](PC-COMPATIBILITY.md#private-pc-protobuf-generation) generates C++ from the installed desktop GameMessage descriptor graph. Next compile the private bindings against a matching runtime and translate PC records at the adapter boundary. Keep console protobuf types separate. Keep the grid world for launcher and regression tests. Develop continuous movement against navigation data in the server runtime.
-
-4. **Battle.net login and lobby.** Track desktop sign-in, lobby readiness, server selection and game admission independently in the [compatibility plan](PC-COMPATIBILITY.md#battlenet-login-and-session-handoff). Define the information the local guest adapter needs for a handoff. Test readiness and failure paths with synthetic messages. Retail sign-in and joining remain untested.
-
-## Delivery sequence
-
-1. **Map dependencies (underway).** Trace the scheduler, world creation, pending joins, movement and visibility. Identify console services and client UI assumptions. Teardown and ground lookup are mapped. Player validation and collision are mapped. Next trace movement replication and corrections. Record source revisions and distinguish observed behavior from design choices.
-2. **Independent simulation core (first pass complete).** The C++ [world](../src/world.hpp) runs a fixed scene with stable entity IDs and scheduled movement. The Windows Release build passed a 120-tick run with zero guests and one test marker. Tests cover repeatability, cancellation and stale IDs on reload. The launcher heartbeat remains separate.
-3. **Data boundary (in progress).** The in-memory walk fixture checks scene bounds, wall coordinates and spawn occupancy. Provide world, scene, navigation and spawn records through a versioned interface. Use hand-authored fixtures first. Reject unknown formats and dangling references before publishing a world. Evaluate accessible desktop data separately, with provenance and version checks per build. Never silently substitute console layouts.
-4. **One guest on loopback.** The [scripted peer](../src/guest.hpp) exercises guest admission, validated movement, disconnect and rejoin in process. Next add a local transport adapter. Use bounded, versioned frames. Admit only after world readiness. Return a stable actor ID, scene, position and tick. Accept a sequenced movement intent, validate it in the simulation and return a later authoritative position. Reject duplicate joins, premature or stale input, invalid movement, unsupported versions and incomplete frames. Disconnect, release the slot and rejoin with a fresh session. Report failing transitions without payloads.
-5. **Gameplay and replication.** Add attributes, one monster, one power and a repeatable combat encounter. Compare state transitions against Decomp evidence. Add seeded loot and inventory, then quests and progression. Verify two guests receive the right initial state, changes and removals even when one leaves or falls behind.
-6. **Persistence and launcher integration.** Use disposable profiles and versioned scratch saves. Test restart, backup, restore and interrupted writes before exposing save actions. Expose world health separately from process health. Keep production accounts, imported saves, public hosting and matchmaking outside this milestone.
-
-## Client compatibility track
-
-| Target | Evidence | Next decision |
-|---|---|---|
-| Synthetic peer | In-process guest admission, movement and rejoin passed. | Add loopback framing and transport tests. |
-| [Windows retail](PC-COMPATIBILITY.md) | Manifest and executable agree on 2.8.0.99920. No verified local join. | Confirm launcher version and decode one local scene after the CASC metadata check. |
-| macOS retail | Product target 2.8.0.99920. Installation unverified. | Check independently using the same criteria. |
-| NSD3Recomp | Optional console-derived client. No D3Sanctuary join verified. | Evaluate a separate opt-in adapter if useful. |
-
-Develop the adapter offline now. Record endpoint selection and session handoff separately for each tested build. Validate framing, identity, world data, movement and reconnect independently. A successful synthetic or Recomp test cannot establish retail compatibility.
+| Target | State |
+|---|---|
+| Windows 2.8.0.99920 | Logs in, creates heroes and plays the start of Act I ([PC compatibility](PC-COMPATIBILITY.md#playing-with-the-pc-client)). |
+| macOS 2.8.0.99920 | Not checked. |
+| Other builds | Not supported. |

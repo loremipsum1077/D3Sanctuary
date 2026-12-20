@@ -3,13 +3,14 @@
 # server work settles.
 #
 #   cmake -S . -B build && cmake --build build && ctest --test-dir build
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 project(bgs_transport LANGUAGES CXX)
 
+include(../cmake/SanctuaryStorage.cmake)
 add_executable(bgs_server bgs_server.cpp)
 target_compile_features(bgs_server PUBLIC cxx_std_17)
 find_package(Threads REQUIRED)
-target_link_libraries(bgs_server PRIVATE Threads::Threads)
+target_link_libraries(bgs_server PRIVATE sanctuary_storage Threads::Threads)
 if(WIN32)
   target_link_libraries(bgs_server PRIVATE ws2_32)
 endif()
@@ -18,6 +19,7 @@ include(CTest)
 if(BUILD_TESTING)
   add_executable(bgs_tests test_bgs.cpp)
   target_compile_features(bgs_tests PUBLIC cxx_std_17)
+  target_link_libraries(bgs_tests PRIVATE sanctuary_storage)
   add_test(NAME bgs COMMAND bgs_tests)
 
   # Drives the real TLS -> WebSocket -> Connect path with a synthetic client.

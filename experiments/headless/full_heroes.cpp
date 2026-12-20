@@ -1,29 +1,63 @@
 #include "full_heroes.hpp"
 #include <cstdio>
 #include <exception>
-#include "../../bgs/heroes.hpp"
+#include <memory>
+#include "../../src/storage/storage.hpp"
 
-bool read_stored_hero(const std::string& store, uint64_t id, StoredHero& out) {
+namespace {
+namespace storage = sanctuary::storage;
+
+std::unique_ptr<storage::InUse> in_use;
+std::unique_ptr<storage::Saves> saves;
+std::string opened;
+
+storage::Saves* get(const std::string& data_dir) {
+    if (!saves || data_dir != opened) {
+        saves = std::make_unique<storage::Saves>(std::filesystem::u8path(data_dir));
+        opened = data_dir;
+    }
+    return saves.get();
+}
+}  // namespace
+
+bool open_saves(const std::string& data_dir) {
     try {
-        const std::filesystem::path path = std::filesystem::u8path(store);
-        for (const bgs::Hero& hero : bgs::HeroStore(path).list()) {
-            if (hero.id != id) continue;
-            out = {hero.id, hero.name, hero.gbid_class, hero.hardcore, hero.female,
-                   bgs::read_save(bgs::hero_save_path(path, id)),
-                   bgs::read_save(bgs::account_save_path(path, hero.hardcore))};
-            return true;
+        const auto folder = std::filesystem::u8path(data_dir);
+        if (!folder.is_absolute()) {
+            std::fprintf(stderr, "heroes: D3_DATA_DIR must be an absolute path\n");
+            return false;
         }
+        std::filesystem::create_directories(folder);
+        in_use = std::make_unique<storage::InUse>(folder, "game");
+        if (!in_use->owned()) {
+            std::fprintf(stderr, "heroes: another game server or a restore is using the saves\n");
+            return false;
+        }
+        get(data_dir);
+        return true;
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "heroes: %s\n", error.what());
+        return false;
+    }
+}
+
+bool read_stored_hero(const std::string& data_dir, uint64_t id, StoredHero& out) {
+    try {
+        auto* store = get(data_dir);
+        const auto hero = store->hero(static_cast<int64_t>(id));
+        if (!hero) return false;
+        out = {static_cast<uint64_t>(hero->id), hero->name, hero->class_gbid, hero->hardcore, hero->female,
+               hero->progress, store->account_save(hero->account, hero->hardcore)};
+        return true;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "heroes: %s\n", error.what());
     }
     return false;
 }
 
-bool write_stored_hero(const std::string& store, const StoredHero& hero) {
+bool write_stored_hero(const std::string& data_dir, const StoredHero& hero) {
     try {
-        const std::filesystem::path path = std::filesystem::u8path(store);
-        bgs::write_save(bgs::account_save_path(path, hero.hardcore), hero.account);
-        bgs::write_save(bgs::hero_save_path(path, hero.id), hero.progress);
+        get(data_dir)->save_progress(static_cast<int64_t>(hero.id), hero.progress, hero.account);
         return true;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "heroes: %s\n", error.what());

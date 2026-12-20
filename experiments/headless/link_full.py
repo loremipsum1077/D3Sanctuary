@@ -16,6 +16,10 @@ from link_stubs import classify, find_absent, find_aliases, generate, read_absen
 from placement_sources import prepare_placement
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+# Keep these in step with cmake/SanctuaryStorage.cmake.
+SQLITE_DEFINES = ("/DSQLITE_DQS=0", "/DSQLITE_OMIT_LOAD_EXTENSION", "/DSQLITE_OMIT_DEPRECATED",
+                  "/DSQLITE_THREADSAFE=1", "/DSQLITE_DEFAULT_MEMSTATUS=0", "/DSQLITE_LIKE_DOESNT_MATCH_BLOBS")
 CORE = ("X/Server", "X/Common", "X/Sigma", "BlizzardCore")
 CONTRIB = "Contrib/Contrib/"
 # The application startup table registers every definition group, so a server
@@ -130,6 +134,21 @@ def defined_names(work, executable, missing):
     return dict(zip(sorted(found), readable))
 
 
+def build_storage(flags, work):
+    """SQLite and the SQL files for the saves, as the CMake build makes them.
+    Returns the objects and the folder of sqlite3.h."""
+    subprocess.run(["cmake", "-DSQL_DIR=" + str(ROOT / "sql"), "-DOUTPUT=" + str(work / "sql_files.hpp"),
+                    "-P", str(ROOT / "cmake/EmbedSql.cmake")], check=True)
+    fetched = subprocess.run(["cmake", "-DDEST=" + str(work / "_deps"), "-P", str(ROOT / "cmake/FetchSqlite.cmake")],
+                             check=True, capture_output=True, text=True)
+    sqlite = Path(fetched.stderr.strip().splitlines()[-1])  # CMake prints messages on stderr.
+    plain = [*flags[:3], "/nologo", "/w", "/c", "/O2", "/Gy", *SQLITE_DEFINES]
+    objects, failed = compile_cached(plain, {sqlite / "sqlite3.c": []}, work, work)
+    if failed:
+        raise ValueError(f"SQLite failed to compile: {failed}")
+    return objects, sqlite
+
+
 def build_full(flags, src, simde, output):
     work = output / "full"
     work.mkdir(parents=True, exist_ok=True)
@@ -153,10 +172,12 @@ def build_full(flags, src, simde, output):
         raise ValueError(f"Definition units failed to compile: {failed}")
     units.update(shared)
     extra, skipped = compile_cached(flags, libraries, work, src)
+    host, sqlite = build_storage(flags, work)
     hosts = [HERE / name for name in HOST] + sorted(HERE.glob("full_*.cpp"))
     for path in hosts:  # The host changes often and depends on local headers.
         (work / (hashlib.sha256(path.name.encode()).hexdigest()[:16] + ".obj")).unlink(missing_ok=True)
-    host, failed = compile_cached(flags, dict.fromkeys(hosts, []), work, src)
+    built, failed = compile_cached(flags, dict.fromkeys(hosts, ["/I", str(sqlite)]), work, src)
+    host.update(built)
     if failed:
         raise ValueError(f"Desktop host failed to compile: {failed}")
     report = {"units": len(core), "client_units": len(shared), "library_units": len(extra), "library_failures": skipped}

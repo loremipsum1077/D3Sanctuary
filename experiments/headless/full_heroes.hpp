@@ -1,6 +1,6 @@
 #pragma once
-// The hero store that the login server creates. Progress is kept in separate
-// files beside it, so this process never changes the list itself.
+// Heroes in the data folder's databases (docs/DATABASES.md). The login server
+// creates them. This process reads them and saves their progress.
 #include <cstdint>
 #include <string>
 
@@ -12,5 +12,8 @@ struct StoredHero {
     std::string progress, account;  // Saved definitions. Empty until the first save.
 };
 
-bool read_stored_hero(const std::string& store, uint64_t id, StoredHero& hero);
-bool write_stored_hero(const std::string& store, const StoredHero& hero);
+// Mark the saves as in use for as long as this process runs. False if they cannot
+// be opened, or a restore holds them.
+bool open_saves(const std::string& data_dir);
+bool read_stored_hero(const std::string& data_dir, uint64_t id, StoredHero& hero);
+bool write_stored_hero(const std::string& data_dir, const StoredHero& hero);

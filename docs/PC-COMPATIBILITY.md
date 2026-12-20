@@ -8,7 +8,7 @@ Track the latest production releases of Windows and macOS separately. Exclude PT
 
 | Platform | Product target | Installed version | Local join |
 |---|---|---|---|
-| Windows | 2.8.0.99920 | 2.8.0.99920 (manifest and executable, launcher pending) | Untested |
+| Windows | 2.8.0.99920 | 2.8.0.99920 (manifest and executable, launcher pending) | [Plays the start of Act I](#playing-with-the-pc-client) |
 | macOS | 2.8.0.99920 | Unverified | Untested |
 
 Refresh before testing. Compare the intended region with the local report and launcher. If a rollout splits regions or platforms, keep separate results for each version. Check message layouts and world data independently for each desktop release. The Decomp baseline is console 2.7.7.
@@ -194,7 +194,7 @@ On 2026-12-20 the guarded Windows 2.8.0.99920 client entered a game run by the S
 
 1. Build the [full server](HYBRID.md#full-link-and-first-boot).
 2. Write both message tables below `build`: run the server once with `D3_WRITE_MESSAGES`, and run `tools/pc_messages.py`.
-3. Start the server with `D3_SERVE_PORT=6666` and `D3_HERO_STORE` set to the file that the login server has in `BGS_HERO_STORE`.
+3. Start the server with `D3_SERVE_PORT=6666` and `D3_DATA_DIR` set to the same absolute folder as the login server's `D3_DATA_DIR`. The saves are kept there ([databases](DATABASES.md)).
 4. Run `python tools/pc_gateway.py build/console-messages.tsv build/messages.tsv <Decomp>/src/X/Common/Attributes/FastAttributeDefs.inc --install "$D3_INSTALL"`.
 5. Start the [login services](../bgs/README.md) and the guarded client, pick the hero and press Start Game.
 
@@ -205,7 +205,7 @@ Facts that the run confirmed:
 - The PC client ends the game with "The game assets between the client and the server don't match" for **any message it does not handle**. The text does not prove a data mismatch. The gateway drops the messages that only consoles use.
 - The Switch data places a few objects that the PC game does not have, for example outside the New Tristram gate. The client draws them as pink "BAD DATA" shapes. With `--install`, the gateway leaves them out.
 
-Progress is saved beside the hero store: `hero-<number>.bin` for each hero, `account.bin` for normal heroes and `account-hardcore.bin` for hardcore heroes. The server saves once a minute and when the client leaves. The previous save stays in a `.old` file. On the same day the hero finished the New Tristram gate fight with its own attacks and reached level 2. After all services and the client restarted, it resumed in town with its level, new skill and quest step.
+Progress is saved in `characters.db` in the data folder: each hero's saved definition, and the account's shared definition, separately for normal and hardcore heroes, written together in one transaction. The server saves once a minute and when the client leaves. Use `d3sanctuary backup` for copies ([databases](DATABASES.md#backups)). On 2026-12-20 a new hero saved this way reached level 2 and came back with its level, quest step, skills and weapon after the client and all servers restarted. The checks below were made earlier with the old save files. On the same day the hero finished the New Tristram gate fight with its own attacks and reached level 2. After all services and the client restarted, it resumed in town with its level, new skill and quest step.
 
 Checked on 2026-12-20 with the Switch data and the PC client:
 
@@ -223,18 +223,8 @@ Known gaps:
 
 ## Battle.net login and session handoff
 
-Track desktop sign-in, lobby readiness, game endpoint selection and world admission as separate milestones. Define the local adapter boundary with synthetic guest identities. The in-process admission tests exercise only the last step. The desktop login and lobby are unimplemented. No retail client has been redirected or launched for this work.
-
-## Offline adapter work
-
-| Area | First check | Evidence still needed |
-|---|---|---|
-| Installation | Identify a single active build with the local checker. | Confirm the launcher version and decode one versioned scene from local storage. |
-| Session and lobby | The in-process guest test checks readiness, admission, stale movement, disconnect and rejoin. | Verify loopback transport separately from retail session handoff. |
-| Game messages | Keep a platform and build identifier with each message definition. Test world entry, movement and correction with synthetic fixtures. | Reproduce the provisional Windows comparison and validate field encodings separately. |
-
-Report installation detection, data loading, offline adapter tests and retail joins as separate results. Keep the CLI retail capability disabled until a real join has been verified.
+The login server answers the PC client's Battle.net sign-in on loopback with a synthetic account and a local web challenge, lists and creates heroes, opens the lobby party and hands Start Game to the gateway on `127.0.0.1:6665`. See the [bgs README](../bgs/README.md) and the [login status](status/login-and-heroes.md). Accounts cannot be chosen at login yet.
 
 ## Retail test record
 
-For each build, record the launcher version, how the game endpoint was selected, which component admitted the guest and the last successful step. Distinguish session acceptance, world load and acknowledged movement. Keep identifiers, payloads and logs private. The current Windows retail result is **untested**. Track synthetic guest results independently in the [plan](PLAN.md).
+For each build, record the launcher version, how the game endpoint was selected, which component admitted the player and the last successful step. Keep identifiers, payloads and logs private. Windows 2.8.0.99920: endpoint from the local login server's match handoff, admitted by the recovered server through the gateway, last checked step the first quest, vendors and loot listed above.
