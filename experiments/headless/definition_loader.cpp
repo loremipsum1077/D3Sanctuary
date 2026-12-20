@@ -1,3 +1,4 @@
+#include "../../src/definitions/loader.hpp"
 #include "X/Common/Definitions/ActorDefinition.h"
 #include "X/Common/Definitions/SceneDefinition.h"
 #include "X/Common/Definitions/MarkerSetDefinition.h"
@@ -28,6 +29,7 @@ struct Header {
 static_assert(sizeof(Header) == 20);
 struct File : SNOElement {
     const DefinitionBytes& bytes;
+    sanctuary::definitions::Value decoded;
     explicit File(const DefinitionBytes& b) : SNOElement{}, bytes(b) {}
 };
 
@@ -40,10 +42,10 @@ void append(DefinitionBytes& bytes, T value) {
 Header read_header(File& file, Kind kind, SNO id, uint32 start, uint32 stride) {
     Header h{};
     SNOFileRead(&file, 0, sizeof(h), &h);
-    if (h.version != 1 || h.kind != kind || h.id != id || h.block.dwOffset != start ||
-        file.bytes.size() < start || h.block.dwSize != file.bytes.size() - start ||
-        h.block.dwSize % stride || h.block.dwSize / stride > 1024)
-        throw std::logic_error("invalid fixture definition");
+    auto group = kind == Scene ? 33 : kind == Markers ? 24 : kind == Monster ? 1 : 20;
+    file.decoded = sanctuary::definitions::Bytes(file.bytes).compact(group, id);
+    if (h.kind != kind || h.block.dwOffset != start || h.block.dwSize % stride)
+        throw std::logic_error("incompatible fixture ABI");
     return h;
 }
 
@@ -64,7 +66,7 @@ void decode(File& file, SerializeData block, Fn accept) {
         accept(value);
     }
 }
-struct DiskMonster { float height, radius, broadcastRadius; SNO state; };
+using DiskMonster = sanctuary::definitions::Actor;
 constexpr uint32 markerStart = sizeof(Header) + sizeof(float);
 // The map and its backing pool share the lifetime of the cached record.
 template<class Record>
@@ -90,7 +92,7 @@ struct Tagged : Record {
         tags.m_TagMap.SetAt_Tracked(id, variant);
     }
 };
-struct DiskCircle { float x, y, radius; };
+using DiskCircle = sanctuary::definitions::Circle;
 constexpr uint32 sceneStart = sizeof(Header) + 6 * sizeof(float);
 }
 
@@ -120,11 +122,7 @@ DefinitionBytes marker_bytes(SNO id, float radius, float broadcastRadius) {
 std::shared_ptr<void> load_scene(SNO id, const DefinitionBytes& bytes) {
     File file(bytes);
     auto h = read_header(file, Scene, id, sceneStart, sizeof(SNO));
-    float bounds[6];
-    SNOFileRead(&file, sizeof(Header), sizeof(bounds), bounds);
-    for (int i = 0; i < 6; ++i)
-        if (!std::isfinite(bounds[i]) || (i >= 3 && bounds[i] <= 0))
-            throw std::logic_error("invalid bounds");
+    const auto& bounds = std::get<sanctuary::definitions::Scene>(file.decoded).bounds;
     auto scene = std::make_shared<SceneDefinition>();
     scene->tHeader.Initialize(id, FALSE, FALSE, FALSE, TRUE);
     scene->aabbBounds.wp.Set(bounds[0], bounds[1], bounds[2]);
@@ -142,10 +140,7 @@ std::shared_ptr<void> load_scene(SNO id, const DefinitionBytes& bytes) {
 std::shared_ptr<void> load_markers(SNO id, const DefinitionBytes& bytes) {
     File file(bytes);
     auto h = read_header(file, Markers, id, markerStart, sizeof(DiskCircle));
-    float broadcastRadius;
-    SNOFileRead(&file, sizeof(Header), sizeof(float), &broadcastRadius);
-    if (!std::isfinite(broadcastRadius) || broadcastRadius < 0)
-        throw std::logic_error("invalid marker radius");
+    auto broadcastRadius = std::get<sanctuary::definitions::Markers>(file.decoded).broadcast;
     auto marker = std::make_shared<Tagged<MarkerSetDefinition>>(TAG_MARKER);
     marker->put(TAG_MARKER_AI_BROADCAST_RADIUS_0, broadcastRadius);
     Marker overrideMarker{};
@@ -155,8 +150,6 @@ std::shared_ptr<void> load_markers(SNO id, const DefinitionBytes& bytes) {
     marker->nLabel = -1;
     marker->serNoSpawns = h.block;
     decode<DiskCircle>(file, h.block, [&](DiskCircle c) {
-        if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.radius) || c.radius <= 0)
-            throw std::logic_error("invalid exclusion circle");
         Circle circle;
         circle.Set(c.x, c.y, c.radius);
         marker->tNoSpawnSet.Add_Tracked(circle);
@@ -180,11 +173,7 @@ std::shared_ptr<void> load_actor(SNO id, const DefinitionBytes& bytes) {
     actor->tHeader.Initialize(id, FALSE, FALSE, FALSE, TRUE);
     actor->eType = ACTORTYPE_MONSTER;
     decode<DiskMonster>(file, h.block, [&](DiskMonster m) {
-        if (!(m.height > 0 && m.height < 10000 && m.radius > 0 && m.radius < 10000))
-            throw std::logic_error("invalid monster bounds");
-        if (!std::isfinite(m.broadcastRadius) || m.broadcastRadius < 0 || m.state < 0)
-            throw std::logic_error("invalid actor broadcast");
-        actor->put(TAG_ACTOR_AI_BROADCAST_RADIUS_0, m.broadcastRadius);
+        actor->put(TAG_ACTOR_AI_BROADCAST_RADIUS_0, m.broadcast);
         actor->put(TAG_ACTOR_AI_BROADCAST_SNO_0, m.state);
         actor->wcylBounds.Set(Vector3D(0, 0, 0), m.height, m.radius);
         actor->wsBounds.Set(Vector3D(0, 0, 0), 0);
@@ -247,14 +236,6 @@ std::shared_ptr<void> load_balance(SNO id, const DefinitionBytes& bytes) {
     case Difficulty:
         read_table(file, id, Difficulty, record->tHandicapLevelTable,
                    binary_tables::TypeDescriptor_HandicapLevelTable, *record);
-        for (uint32 i = 0; i < header.block.ElementCount(sizeof(HandicapLevel)); ++i) {
-            const auto& v = record->tHandicapLevelTable.ptHandicapLevels[i].tHandicapValues;
-            if (!std::isfinite(v.flHealthScalar) || v.flHealthScalar <= 0 ||
-                !std::isfinite(v.flDamageScalar) || v.flDamageScalar < 0 ||
-                !std::isfinite(v.flMagicFind) || !std::isfinite(v.flGoldFind) ||
-                !std::isfinite(v.flXPBonus) || !std::isfinite(v.flCrushingBlowScalar))
-                throw std::logic_error("invalid difficulty values");
-        }
         break;
     case Salvage:
         read_table(file, id, Salvage, record->tItemSalvageLevelTable,

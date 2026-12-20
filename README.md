@@ -6,6 +6,10 @@ A planned standalone Diablo III game server targeting the Windows retail PC clie
 
 Run the deterministic simulation after following the [build and install steps](docs/MANAGEMENT.md).
 
+For a repeatable local test path, use the [local server test guide](docs/LOCAL-SERVER-TEST.md). It covers the clean-checkout simulation and the optional full headless server smoke check with a synthetic guest.
+
+The [synthetic loopback listener](docs/LOOPBACK.md) accepts real local TCP connections to the independent world and uses a single-use test ticket across connections. Its versioned fixture protocol is for transport tests; PC packet decoding and retail session handoff are still separate work.
+
 ```sh
 build/stage/bin/d3sanctuary simulate --json
 build/stage/bin/d3sanctuary simulate --walk --json

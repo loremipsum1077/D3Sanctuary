@@ -17,7 +17,7 @@ class Management(unittest.TestCase):
 
     def check(self, line, command, code, rc):
         self.assertNotIn("Portal", line)
-        event = json.loads(line)
+        event = self.event = json.loads(line)
         self.assertEqual(event["schema"], 1)
         self.assertEqual(event["command"], command)
         self.assertEqual(event["code"], code)
@@ -36,6 +36,175 @@ class Management(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         return self.check(result.stdout, command, code, rc)
 
+    def test_data_provider(self):
+        import struct
+        self.root.mkdir()
+        def field(value):
+            raw = value.encode("utf-8")
+            return struct.pack("<I", len(raw)) + raw
+
+        def manifest(name, rows):
+            (self.root / name).write_bytes(b"D3P1" + struct.pack("<I", len(rows)) + b"".join(rows))
+
+        key = field("sno.25/10")
+        resource = self.root / "monster.bin"
+        manifest("console.d3p", [bytes([0]) + key, bytes([0]) + field("sno.25/11"),
+                 bytes([1]) + key + field("Switch") + field(str(resource))])
+        args = ("--record", "sno.25/10")
+        self.assertEqual(self.call("data", "data_ready"), "catalog")
+        self.call("data", "record_unreadable", 5, *args)
+        self.call("data", "indexed_only", 3, "--record", "sno.25/11")
+        self.call("data", "record_missing", 3, "--record", "sno.25/12")
+        first = bytes([2]) + key + field("orchard") + field('{"health":10}')
+        second = bytes([3]) + key + field("garden") + field(str(resource))
+        manifest("packs.d3p", [first, second])
+        self.assertEqual(self.call("data", "record_loaded", 0, *args), "pack_json")
+        manifest("packs.d3p", [second, first])
+        self.call("data", "record_unreadable", 5, *args)
+        resource.write_bytes(struct.pack("<5I", 0xDEADBEEF, 1, 0, 0, 10))
+        self.assertEqual(self.call("data", "record_loaded", 0, *args), "pack_file")
+        manifest("packs.d3p", [])
+        self.assertEqual(self.call("data", "record_loaded", 0, *args), "loose")
+        resource.write_bytes(struct.pack("<5I", 0xDEADBEEF, 1, 0, 0, 11))
+        self.call("data", "record_unreadable", 5, *args)
+        manifest("packs.d3p", [first[:-1]])
+        self.call("data", "invalid_provider", 5)
+
+    @unittest.skipUnless(Path(EXE).with_name("d3data" + Path(EXE).suffix).is_file(),
+                         "requires bundled Sanctuary data tool")
+    def test_definition_selection(self):
+        import struct
+        base = self.root / "export"
+        tables = base / "GameBalance"
+        tables.mkdir(parents=True)
+        data = bytearray(584)
+        struct.pack_into("<II", data, 0, 0xDEADBEEF, 2466)
+        struct.pack_into("<I", data, 16, 10)
+        struct.pack_into("<I", data, 28, 28)
+        struct.pack_into("<II", data, 328, 568, 32)
+        data.extend(struct.pack("<6fII", 1, 1, 0, 0, 0, 1, 0, 0))
+        (tables / "sample.gam").write_bytes(data)
+        packs = self.root / "packs"
+        packs.mkdir()
+        order = []
+        for n in [2, 3]:
+            value = {"$definition": "difficulty", "rows": [{"scalars": [2, 1, 0, 0, 0, 1]}] * n}
+            pack = {"schema": 1, "pack": f"p{n}", "datasets": {"sno.20": {"10": {"value": value}}}}
+            name = f"p{n}.json"
+            (packs / name).write_text(json.dumps(pack))
+            order.append({"File": name, "Enabled": True})
+        def lookup(platform, expected):
+            sources = dict(Platform=platform, Base=str(base), Packs=str(packs), PackOrder=order)
+            (self.root / "data-sources.json").write_text(json.dumps(dict(Schema=1, Sources=sources)))
+            self.call("data", "record_loaded", 0, "--record", "sno.20/10")
+            self.assertEqual(self.event["rows"], expected)
+            self.assertEqual(self.event["usable"], 1)
+            self.assertEqual(self.event["state"], "loose" if expected == 1 else "pack_json")
+        lookup("PS4", 2)
+        order.reverse()
+        lookup("Switch", 3)
+        for choice in order:
+            choice["Enabled"] = False
+        for platform in ["Switch", "PS4"]:
+            lookup(platform, 1)
+        self.call("data", "data_ready", 0, "--validate")
+        self.assertEqual(self.event["parsed"], 1)
+
+    @unittest.skipUnless(Path(EXE).with_name("d3data" + Path(EXE).suffix).is_file(),
+                         "requires bundled Sanctuary data tool")
+    def test_gameplay_definitions(self):
+        import struct
+        base = self.root / "export"
+        packs = self.root / "packs"
+        packs.mkdir(parents=True)
+        def write(group, version, sno, body):
+            folder = base / group
+            folder.mkdir(parents=True, exist_ok=True)
+            struct.pack_into("<I", body, 0, sno)
+            (folder / "sample.bin").write_bytes(struct.pack("<4I", 0xDEADBEEF, version, 0, 0) + body)
+        def configure(platform):
+            sources = dict(Platform=platform, Base=str(base) if platform != "None" else "",
+                           Packs=str(packs) if any(packs.iterdir()) else "")
+            (self.root / "data-sources.json").write_text(json.dumps(dict(Schema=1, Sources=sources)))
+        def record(group, sno):
+            self.call("data", "record_loaded", 0, "--record", f"sno.{group}/{sno}")
+            return self.event
+        def pack(records):
+            (packs / "example.json").write_text(json.dumps(dict(schema=1, pack="example", datasets=records)))
+
+        # One chain spans monster -> behavior -> state and monster -> treasure -> item.
+        for platform, shift in [("PS4", 0), ("Switch", 1)]:
+            table = bytearray(1368) + b"Ab\0"
+            struct.pack_into("<i", table, 12, 2)
+            struct.pack_into("<II", table, 40, 568, 800)
+            struct.pack_into("<II", table, 568, 1368, 3)
+            struct.pack_into("<4i", table, 568 + 136, -1, -1, -1, -1)
+            write("GameBalance", 2466 + shift, 10, table)
+            treasure = bytearray(56 + 132)
+            struct.pack_into("<I", treasure, 28, 1)
+            struct.pack_into("<II", treasure, 40, 56, 132)
+            struct.pack_into("<iifi", treasure, 56, 2, -1, 1.0, 1)
+            struct.pack_into("<i", treasure, 56 + 32, 3299)
+            write("TreasureClass", 58 + shift, 11, treasure)
+            state = bytearray(64 + 184)
+            struct.pack_into("<II", state, 32, 64, 184)
+            struct.pack_into("<i", state, 64 + 156, 42)
+            write("AIState", 34 + shift, 12, state)
+            behavior = bytearray(48)
+            struct.pack_into("<8i", behavior, 12, 12, *([-1] * 7))
+            write("AIBehavior", 20 + shift, 13, behavior)
+            monster = bytearray(0x558)
+            struct.pack_into("<5i", monster, 0x39c, -1, 11, -1, -1, -1)
+            struct.pack_into("<6i", monster, 0x3dc, 13, *([-1] * 5))
+            struct.pack_into("<i", monster, 0x548, -1)
+            write("Monster", 1498 + shift, 14, monster)
+            configure(platform)
+            self.call("data", "data_ready", 0, "--validate")
+            self.assertEqual(self.event["usable"], 5, self.event)
+            self.assertEqual(record(25, 14)["references"], 2)
+            self.assertEqual(record(4, 12)["rows"], 1)
+            struct.pack_into("<I", state, 32, 0xfffffff0)
+            write("AIState", 34 + shift, 12, state)
+            self.assertEqual(record(4, 12)["invalid"], 1)
+            self.assertEqual(record(25, 14)["unresolved"], 1)
+            self.call("data", "data_ready", 0, "--validate")
+            self.assertEqual(self.event["invalid"], 1)
+            self.assertEqual(self.event["blocked"], 2)
+            self.assertEqual(self.event["issues"][0]["record"], "sno.4/12")
+            self.assertFalse(self.event["issues"][0]["custom"])
+            self.assertEqual(self.event["issues"][1]["dependency"], "sno.3/13")
+
+        def value(kind, **fields):
+            return {"value": {"$definition": kind, **fields}}
+        records = {"sno.4": {"12": value("state", decisions=[
+            [{"priority": 1, "conditions": [{"kind": 1, "parameters": [2.5]}], "power": 42}],
+            [{"nextState": 1, "cooldown": 3}]])}}
+        pack(records)
+        configure("Switch")
+        self.assertEqual(record(25, 14)["usable"], 1)
+        self.assertEqual(record(4, 12)["rows"], 2)
+        records.update({
+            "sno.3": {"13": value("behavior", states=[12])},
+            "sno.25": {"14": value("monster", behaviors=[13], treasure=[-1, 11], skills=[{"max": 5}])},
+            "sno.20": {"10": value("items", rows=[dict(gbid=3299, level=1, actor=2, stack=10)])},
+            "sno.52": {"11": value("treasure", rows=[dict(kind=0, child=15)]),
+                       "15": value("treasure", rows=[dict(kind=2, item=3299, quantity=2)])}
+        })
+        pack(records)
+        configure("None")
+        self.call("data", "data_ready", 0, "--validate")
+        self.assertEqual(self.event["usable"], 6, self.event)
+        records["sno.52"]["15"] = value("treasure", rows=[dict(kind=2, item=7)])
+        pack(records)
+        self.assertEqual(record(52, 15)["unresolved"], 1)
+        self.assertEqual(self.event["definitionStatus"], "unresolved")
+        self.assertEqual(self.event["issues"][0], dict(record="sno.52/15", owner="example",
+            custom=True, status="unresolved", dependency="gbid/7", reason="item"))
+        records["sno.52"]["15"] = value("treasure", rows=[dict(kind=0, child=11)])
+        pack(records)
+        self.assertEqual(record(25, 14)["unresolved"], 1)
+
+
     def start(self):
         process = subprocess.Popen(
             [EXE, "start", "--synthetic", "--json", "--data-dir", self.root],
@@ -51,6 +220,72 @@ class Management(unittest.TestCase):
         self.assertEqual(self.check(process.stdout.readline(), "start", "started", 0),
                          "synthetic")
         return process
+
+    def test_invalid_config_prevents_start(self):
+        self.call("setup", "configured")
+        (self.root / "data-sources.json").write_text("invalid")
+        self.call("start", "data_setup_failed", 5, "--synthetic")
+        self.assertFalse((self.root / "heartbeat").exists())
+        self.assertFalse(list(self.root.glob("provider-*")))
+
+    def test_configured_start(self):
+        import struct
+        tool = Path(EXE).with_name("d3data" + Path(EXE).suffix)
+        if not tool.exists():
+            self.skipTest("native-only build")
+        self.call("setup", "configured")
+        source = self.root / "loose"
+        monsters = source / "Monster"
+        monsters.mkdir(parents=True)
+        (monsters / "10.mon").write_bytes(struct.pack("<5I", 0xDEADBEEF, 1, 0, 0, 10))
+        packs = self.root / "packs"
+        packs.mkdir()
+        def write_pack(name, value):
+            contents = {"schema": 1, "pack": name, "datasets": {"sno.25": {"10": {"value": value}}}}
+            (packs / (name + ".json")).write_text(json.dumps(contents))
+
+        write_pack("first", 1)
+        write_pack("second", 1234)
+        choices = [{"File": name + ".json", "Enabled": True} for name in ("first", "second")]
+        config = {"Platform": "Loose", "Base": str(source), "Packs": str(packs), "PackOrder": choices}
+        def save():
+            (self.root / "data-sources.json").write_text(json.dumps({"Schema": 1, "Sources": config}))
+
+        save()
+        # A real configuration always supersedes obsolete launcher tables.
+        (self.root / "packs.d3p").write_bytes(b"stale")
+        args = ("--record", "sno.25/10")
+        self.assertEqual(self.call("data", "record_loaded", 0, *args), "pack_json")
+        self.assertEqual((self.event["bytes"], self.event["providers"]), (1, 3))
+        choices.reverse()
+        save()
+        self.call("data", "record_loaded", 0, *args)
+        self.assertEqual(self.event["bytes"], 4)
+        proc = self.start()
+        self.assertEqual((self.event["custom"], self.event["loose"]), (1, 0))
+        self.assertEqual(len(list(self.root.glob("provider-*"))), 1)
+        self.call("stop", "stopped")
+        self.assertEqual(proc.wait(timeout=5), 0)
+        self.assertFalse(list(self.root.glob("provider-*")))
+        (packs / "first.json").write_text("broken")
+        self.call("start", "data_setup_failed", 5, "--synthetic")
+        for choice in choices:
+            choice["Enabled"] = False
+        save()
+        proc = self.start()
+        self.assertEqual((self.event["custom"], self.event["loose"]), (0, 1))
+        self.assertEqual(self.call("data", "record_loaded", 0, *args), "loose")
+        self.call("stop", "stopped")
+        self.assertEqual(proc.wait(timeout=5), 0)
+        self.assertFalse(list(self.root.glob("provider-*")))
+
+        fonts = source / "Font"
+        for locale in ("frFR", "enUS"):
+            (fonts / locale).mkdir(parents=True)
+            (fonts / locale / "22.fnt").write_bytes(struct.pack("<5I", 0xDEADBEEF, 1, 0, 0, 22))
+        self.call("data", "record_loaded", 0, "--record", "sno.19/22")
+        self.assertEqual(self.event["loose"], 2)
+        self.call("data", "record_loaded", 0, "--record", "sno.19/22@frFR")
 
     def test_simulate(self):
         outputs = []

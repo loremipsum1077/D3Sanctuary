@@ -1,3 +1,4 @@
+#include "../../src/definitions/balance.hpp"
 #include "X/Common/Crafting/Salvage.h"
 #include "X/Common/Definitions/GameBalanceDefinition.h"
 #include "X/Common/Game.h"
@@ -79,17 +80,30 @@ void check_salvage(SNO id) {
     if (GBTryLockR(GBHandle(GB_ITEMS, 9999), owner) || owner) throw std::logic_error("unknown GBID");
     ActorCommonData item{};
     testItem = &item;
-    auto check = [&](GBID gbid, ItemQualityLevel quality, SNO expected) {
+    using sanctuary::definitions::Quality;
+    const sanctuary::definitions::Salvage levels{{101, 102, 103, 104}};
+    sanctuary::definitions::Items items;
+    for (uint32 i = 0; i < count; ++i) {
+        const auto& row = table.ptItems[i];
+        auto id = static_cast<sanctuary::definitions::Id>(row.tHeader.gbid);
+        items.emplace(id, sanctuary::definitions::Item{id, row.nNormalRequiredLevel,
+            {row.snoSalvageTreasureClassNormal, row.snoSalvageTreasureClassMagic,
+             row.snoSalvageTreasureClassRare, -1}});
+    }
+    auto check = [&](GBID gbid, ItemQualityLevel quality, Quality column) {
+        auto* row = sanctuary::definitions::item_by_gbid(items, gbid);
+        if (!row) throw std::logic_error("missing balance row");
+        auto expected = sanctuary::definitions::salvage_class(levels, *row, column);
         item.hGB = GBHandle(GB_ITEMS, gbid);
         testQuality = quality;
         if (SalvageCommon::GetTreasureClass(item) != expected)
             throw std::logic_error("salvage treasure class");
     };
-    check(1101, IQL_NORMAL, 101);
-    check(1101, IQL_MAGIC_AFFIX_START, 102);
-    check(1101, IQL_RARE_AFFIX_START, 103);
-    check(1101, IQL_LEGENDARY, 104);
-    check(1102, IQL_RARE_AFFIX_START, 205);
+    check(1101, IQL_NORMAL, Quality::normal);
+    check(1101, IQL_MAGIC_AFFIX_START, Quality::magic);
+    check(1101, IQL_RARE_AFFIX_START, Quality::rare);
+    check(1101, IQL_LEGENDARY, Quality::legendary);
+    check(1102, IQL_RARE_AFFIX_START, Quality::rare);
     testItem = nullptr;
 }
 #endif

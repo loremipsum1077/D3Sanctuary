@@ -148,7 +148,7 @@ Synthetic Hero and Account saved definitions passed serialization round trips us
 
 ## Provisional game message comparison
 
-The supplied 2026-12-19 static comparison pairs Windows 2.8.0.99920 with Switch 2.7.7 at NSDiablo3Decomp `ad7c5447`. The Windows client was read as a file and never launched. The comparison used order, descriptor names, structure sizes and field lists because Windows lacked the console message labels. No executable bytes, dumps or generated tables accompany these notes. Windows results have not been independently reproduced. There is no earlier PC build in the comparison to separate platform changes from version changes.
+The supplied 2026-12-19 static comparison pairs Windows 2.8.0.99920 with Switch 2.7.7 at NSDiablo3Decomp `ad7c5447`. The Windows client was read as a file and never launched. The comparison used order, descriptor names, structure sizes and field lists because Windows lacked the console message labels. No executable bytes, dumps or generated tables accompany these notes. The PC lookup count has now been independently reproduced from the local installation; the cross-platform layout comparison has not. There is no earlier PC build in the comparison to separate platform changes from version changes.
 
 ### Corrected lookup counts
 
@@ -171,6 +171,13 @@ The 37 reported Switch-only IDs comprise camera controls 249 and 250, camera def
 
 A comparison of both outputs confirmed the ranges and the layout differences in this section. The protocol hash from the tool equals the result of the program's own hash code, interpreted from the file. Three attributes also use wider ranges on PC: `Pet_Owner`, `Pet_Creator` and `Heavens_Fury_Attacker`. The server does not send the PC format yet.
 
+The [schema loader](../tools/pc_message_schema.py) validates the private table and resolves message IDs to type names and field references. With `--install`, it re-reads the active executable and checks the hash, IDs, names and field counts before accepting the table. The local 2.8.0.99920 installation yielded 557 messages and 306 descriptor types. This validates static metadata, not a network payload or envelope.
+
+```powershell
+python tools/pc_messages.py "$env:D3_INSTALL/x64/Diablo III64.exe" build/messages.tsv
+python tools/pc_message_schema.py build/messages.tsv --install $env:D3_INSTALL --id 16 --id 135
+```
+
 ### Layout observations
 
 The original comparison estimated that about 210 of 240 shared descriptor types matched apart from the header. Recheck that estimate with qualified names included. Sizes below describe structures in memory. Encoded lengths remain untested.
@@ -190,15 +197,15 @@ The size of `RareItemNameMessage` and one colour field in `DebugDrawPrimMessage`
 
 ## Battle.net login and session handoff
 
-Track desktop sign-in, lobby readiness, game endpoint selection and world admission as separate milestones. Define the local adapter boundary with synthetic guest identities. The in-process admission tests exercise only the last step. The desktop login and lobby are unimplemented. No retail client has been redirected or launched for this work.
+Track desktop sign-in, lobby readiness, game endpoint selection and world admission as separate milestones. The [loopback fixture](LOOPBACK.md) now issues a single-use, expiring synthetic ticket and redeems it across connections before guest admission. It validates local handoff mechanics, not desktop identity or a Battle.net session. The desktop login and lobby are unimplemented. No retail client has been redirected or launched for this work.
 
 ## Offline adapter work
 
 | Area | First check | Evidence still needed |
 |---|---|---|
 | Installation | Identify a single active build with the local checker. | Confirm the launcher version and decode one versioned scene from local storage. |
-| Session and lobby | The in-process guest test checks readiness, admission, stale movement, disconnect and rejoin. | Verify loopback transport separately from retail session handoff. |
-| Game messages | Keep a platform and build identifier with each message definition. Test world entry, movement and correction with synthetic fixtures. | Reproduce the provisional Windows comparison and validate field encodings separately. |
+| Session and lobby | The in-process and loopback guest tests check admission, movement, disconnect and rejoin. A synthetic ticket is one-use and expires. | Determine the desktop login, lobby and endpoint handoff separately. |
+| Game messages | The local 2.8.0.99920 table resolves PC IDs to types and fields and is verified against the installed executable. | Establish PC packet framing and validate field encodings against private, version-matched observations. |
 
 Report installation detection, data loading, offline adapter tests and retail joins as separate results. Keep the CLI retail capability disabled until a real join has been verified.
 

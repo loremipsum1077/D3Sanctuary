@@ -146,6 +146,7 @@ static int WSAAPI my_connect(SOCKET s, const sockaddr *name, int namelen) {
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
     }
+    { char d[80]; describe_addr(name, d, sizeof(d)); logf("connect allowed -> %s", d); }
     return real_connect(s, name, namelen);
 }
 
@@ -158,6 +159,7 @@ static int WSAAPI my_WSAConnect(SOCKET s, const sockaddr *name, int namelen,
         WSASetLastError(WSAECONNREFUSED);
         return SOCKET_ERROR;
     }
+    { char d[80]; describe_addr(name, d, sizeof(d)); logf("WSAConnect allowed -> %s", d); }
     return real_WSAConnect(s, name, namelen, cd, cb, sq, gq);
 }
 

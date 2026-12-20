@@ -33,3 +33,7 @@
 .idea/
 .vscode/
 __pycache__/
+/src/DataTool/bin/
+/src/DataTool/obj/
+/src/ServerData/bin/
+/src/ServerData/obj/
