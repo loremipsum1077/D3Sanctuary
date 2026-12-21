@@ -856,6 +856,19 @@ int main() {
         }
         CHECK(saw_female);
         CHECK(digests.done());
+        // Picking the hero puts its name and level into the game account's presence.
+        ProtoWriter pick; pick.varint_field(1, 1);
+        send_d3(3, pick.take());
+        ProtoWriter query;
+        query.message_field(1, make_game_account_id(static_cast<uint64_t>(heroes.local_account())).serialize());
+        Header qh; qh.service_hash = service_hash::kPresence; qh.method_id = 4; qh.token = 300;
+        auto qframe = client_frame(ws::Binary, build_message(qh, query.take()));
+        auto qreply = session.feed(qframe.data(), qframe.size());
+        ws::Frame qresult; size_t qused = 0;
+        CHECK(ws::decode(qreply, qresult, qused));
+        const auto presence = parse_message(qresult.payload).body;
+        const std::string name = "Aldric";
+        CHECK(std::search(presence.begin(), presence.end(), name.begin(), name.end()) != presence.end());
     }
 
     // --- party, presence and matchmaking: each reply is followed by its push ---

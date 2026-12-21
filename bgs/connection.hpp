@@ -399,6 +399,7 @@ private:
         }
         if (req.msg_id == leaderboard::kList) d3_reply = leaderboard::list(heroes_->saves(), req.payload, account());
         if (req.msg_id == leaderboard::kFetchScores) d3_reply = leaderboard::fetch_scores(heroes_->saves(), req.payload);
+        if (req.msg_id == kSelectHero) select_hero(req.payload);
         if (req.msg_id == 6) {
             initial_login_requested_ = true;
             d3_reply = initial_login_queued_response(kInitialLoginServiceId);
@@ -794,6 +795,30 @@ private:
     void attach() {
         std::lock_guard<std::mutex> lock(social_->mutex());
         attach_locked();
+    }
+
+    // D3 message 3 (GetToonSettings { hero_id = 1 }) names the hero the player
+    // picked. Its class, level, sex and name go into the game account's presence
+    // (D3 group 3), which party members read for their portraits and levels.
+    static constexpr int64_t kSelectHero = 3;
+    static constexpr uint32_t kHeroFlagsUnknown = 0x40 | 0x80000 | 0x2000000;
+    void select_hero(const std::vector<uint8_t> &payload) {
+        uint64_t id = 0;
+        try { id = number(payload, 1); } catch (const std::exception &) { return; }
+        const auto hero = heroes_->saves().hero(static_cast<int64_t>(id));
+        if (!hero || hero->account != account()) return;
+        std::lock_guard<std::mutex> lock(social_->mutex());
+        attach_locked();
+        const auto game = make_game_account_id(static_cast<uint64_t>(account()));
+        ProtoWriter hero_id; hero_id.message_field(7, d3_entity_id(0, static_cast<uint64_t>(hero->id)));
+        const uint32_t flags = (hero->hardcore ? 1u : 0u) | (hero->female ? 2u : 0u) | kHeroFlagsUnknown;
+        set_presence_locked(entity(game), {field_operation(kProgramD3, 2, 2, hero_id.take()),
+                                           field_operation(kProgramD3, 3, 1, variant_int(static_cast<int32_t>(hero->class_gbid))),
+                                           field_operation(kProgramD3, 3, 2, variant_int(hero->level)),
+                                           field_operation(kProgramD3, 3, 4, variant_int(flags)),
+                                           field_operation(kProgramD3, 3, 5, variant_string(hero->name)),
+                                           field_operation(kProgramD3, 3, 8, variant_int(0))});
+        log("  -> hero " + hero->name + " (level " + std::to_string(hero->level) + ") in presence");
     }
 
     // What a friend who is not signed in shows: the battle tag, offline. Only for
