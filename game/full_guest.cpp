@@ -150,7 +150,7 @@ void ensure_synthetic(int slot) {
     create_hero(member);
 }
 
-int slot_of(GameNetwork::ConnectionRef connection);
+int slot_of(Console::GameNetwork::ConnectionRef connection);
 }  // namespace
 
 // The party used to know who sits behind a connection. Each connection here
@@ -221,8 +221,8 @@ BOOL PartyIsPlayerAndHeroStillPresent(int32 index, OnlineService::HeroId) {
 }  // namespace Console::Online
 
 namespace {
-int slot_of(GameNetwork::ConnectionRef connection) {
-    GameNetwork::Connection* base = connection;
+int slot_of(Console::GameNetwork::ConnectionRef connection) {
+    Console::GameNetwork::Connection* base = connection;
     return base ? static_cast<MemoryConnection*>(base)->slot() : -1;
 }
 }  // namespace
