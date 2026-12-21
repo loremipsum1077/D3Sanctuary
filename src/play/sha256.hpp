@@ -30,6 +30,16 @@ public:
     }
 
     std::string hex() {
+        static const char digits[] = "0123456789abcdef";
+        std::string out;
+        for (unsigned char byte : digest()) {
+            out += digits[byte >> 4];
+            out += digits[byte & 15];
+        }
+        return out;
+    }
+
+    std::array<unsigned char, 32> digest() {
         const uint64_t bits = total_ * 8;
         const unsigned char pad = 0x80;
         update(&pad, 1);
@@ -38,10 +48,9 @@ public:
         unsigned char length[8];
         for (int i = 0; i < 8; ++i) length[i] = static_cast<unsigned char>(bits >> (56 - 8 * i));
         update(length, 8);
-        static const char digits[] = "0123456789abcdef";
-        std::string out;
-        for (uint32_t word : state_)
-            for (int shift = 28; shift >= 0; shift -= 4) out += digits[(word >> shift) & 15];
+        std::array<unsigned char, 32> out{};
+        for (size_t i = 0; i < 8; ++i)
+            for (int b = 0; b < 4; ++b) out[i * 4 + b] = static_cast<unsigned char>(state_[i] >> (24 - 8 * b));
         return out;
     }
 

@@ -105,7 +105,8 @@ Pass arguments individually. Read newline-delimited JSON continuously. Each shor
 | start --synthetic | Runs one foreground heartbeat loop per directory. No child processes or network traffic. |
 | play | Starts every program and the client, writes events while it works and ends with `stopped` when the client closes or `stop` is asked ([play](PLAY.md)). Options: `--no-client`, `--port-base N` (needs `--no-client`), `--any-client`. |
 | bugreport | Writes `bugreports/<UTC time>.zip` with the newest logs, paths and names taken out. Returns its name in `report`. |
-| heroes | Lists the local accounts and their heroes in `accounts`, read only, so it works while the servers run: `[{"id":1,"name":"Local","heroes":[{"id":1,"name":"...","class":"Barbarian","level":12,"hardcore":false,"seasonal":false,"female":false,"created":0,"lastPlayed":null}]}]`. Times are Unix seconds. Code `heroes_listed`. |
+| heroes | Lists the local accounts and their heroes in `accounts`, read only, so it works while the servers run: `[{"id":1,"name":"Local","hasPassword":false,"heroes":[{"id":1,"name":"...","class":"Barbarian","level":12,"hardcore":false,"seasonal":false,"female":false,"created":0,"lastPlayed":null}]}]`. Times are Unix seconds. Code `heroes_listed`. |
+| account | Changes accounts: `account create --name N`, `account password --name N`, `account rename --name N --new-name M`, `account delete --name N`. Add `--password-stdin` to `create` or `password` to read a password (4 to 128 characters) from the first line of standard input; `password` without it removes the password. Passwords are stored as salted PBKDF2-SHA256 and never printed. Names are 1 to 32 characters, compared without case. `delete` also deletes the account's heroes and is refused with `saves_in_use` while the servers run. Returns `account_created`, `password_set`, `password_removed`, `account_renamed` or `account_deleted` with `accountId`. |
 | status | Reports `stopped` when the OS lock is free. Otherwise checks for a heartbeat within three seconds. |
 | stop | Requests shutdown through a local file and waits up to about 2.5 seconds for lock release, or 60 seconds for `play`. Succeeds if already stopped. |
 | backup | Copies `auth.db` and `characters.db` into `backups/<UTC time>/` with SQLite's online backup, safe while the servers run. Returns `backed_up` and the folder name in `backup`. |
@@ -113,10 +114,10 @@ Pass arguments individually. Read newline-delimited JSON continuously. Each shor
 
 | Exit | Codes |
 |---|---|
-| 0 | simulation_complete, configured, started (event), running, stopped, data_ready, record_loaded, backed_up, restored, report_written |
-| 2 | invalid_arguments |
-| 3 | setup_required, runtime_unavailable (plain start), saves_unavailable (no saves to back up), backup_missing, data_unprepared, indexed_only, record_missing, play_unconfigured, play_config_invalid, program_missing, decomp_missing, game_data_missing, client_missing, client_unsupported |
-| 4 | busy, already_running, heartbeat_stale, stop_timeout, saves_in_use, port_in_use |
+| 0 | simulation_complete, configured, started (event), running, stopped, data_ready, record_loaded, backed_up, restored, report_written, heroes_listed, account_created, password_set, password_removed, account_renamed, account_deleted |
+| 2 | invalid_arguments, invalid_name, invalid_password |
+| 3 | setup_required, runtime_unavailable (plain start), saves_unavailable (no saves to back up), backup_missing, account_missing, data_unprepared, indexed_only, record_missing, play_unconfigured, play_config_invalid, program_missing, decomp_missing, game_data_missing, client_missing, client_unsupported |
+| 4 | account_exists, busy, already_running, heartbeat_stale, stop_timeout, saves_in_use, port_in_use |
 | 5 | storage_error, invalid_provider, record_unreadable, data_setup_failed, backup_invalid |
 | 6 | scene_failed, spawn_failed, schedule_failed, movement_failed, simulation_failed, shutdown_failed, tables_failed, service_failed, service_timeout, client_failed |
 

@@ -3,6 +3,7 @@
 #include "gateway/serve.hpp"
 #include "tls/schannel.hpp"
 #include "../bgs/server.hpp"
+#include "storage/accounts.hpp"
 #include "storage/storage.hpp"
 #include "definitions/registry.hpp"
 #include "world.hpp"
@@ -70,6 +71,7 @@ struct Output {
     std::string service; // The program a play failure belongs to.
     std::string bug_report; // The file name that bugreport wrote.
     std::string heroes;     // The accounts array that heroes lists, already JSON.
+    int64_t account_id = 0; // The account an account command changed.
 
     int report(const char* code, int result, const char* state = "unknown",
                const SimulationResult* run = nullptr) const {
@@ -98,6 +100,7 @@ struct Output {
             if (!service.empty()) std::cout << R"(,"service":")" << service << '"';
             if (!bug_report.empty()) std::cout << R"(,"report":")" << bug_report << '"';
             if (command == "heroes" && result == 0) std::cout << R"(,"accounts":)" << heroes;
+            if (account_id) std::cout << R"(,"accountId":)" << account_id;
             if (run)
                 std::cout << ",\"ticks\":" << run->ticks << ",\"players\":" << run->players
                           << ",\"moves\":" << run->moves << ",\"rejected\":" << run->rejected
@@ -386,19 +389,33 @@ int list_heroes(Output& out, const fs::path& root) {
         int64_t id;
         std::string name;
         std::string heroes;
+        bool password = false;
     };
     std::vector<Account> accounts;
     auto find = [&](int64_t id) -> Account& {
         for (auto& account : accounts)
             if (account.id == id) return account;
-        accounts.push_back({id, "Local", {}});
+        accounts.push_back({id, "Local", {}, false});
         return accounts.back();
     };
     const auto auth = storage::database_path(root, "auth");
     if (fs::is_regular_file(auth)) {
         storage::Database db(auth, true);
-        storage::Statement query(db.get(), "SELECT id, name FROM accounts ORDER BY id");
-        while (query.step()) find(query.integer(0)).name = query.text(1);
+        // Saves made before passwords existed have no password column yet.
+        bool passwords = true;
+        try {
+            storage::Statement probe(db.get(), "SELECT password FROM accounts LIMIT 0");
+        } catch (const storage::Error&) {
+            passwords = false;
+        }
+        storage::Statement query(db.get(), passwords
+            ? "SELECT id, name, password IS NOT NULL FROM accounts ORDER BY id"
+            : "SELECT id, name, 0 FROM accounts ORDER BY id");
+        while (query.step()) {
+            auto& account = find(query.integer(0));
+            account.name = query.text(1);
+            account.password = query.integer(2) != 0;
+        }
     }
     const auto characters = storage::database_path(root, "characters");
     if (fs::is_regular_file(characters)) {
@@ -422,7 +439,8 @@ int list_heroes(Output& out, const fs::path& root) {
     for (size_t i = 0; i < accounts.size(); ++i) {
         if (i) out.heroes += ',';
         out.heroes += "{\"id\":" + std::to_string(accounts[i].id) + ",\"name\":\"" +
-                      Output::escape(accounts[i].name) + "\",\"heroes\":[" + accounts[i].heroes + "]}";
+                      Output::escape(accounts[i].name) + "\",\"hasPassword\":" +
+                      (accounts[i].password ? "true" : "false") + ",\"heroes\":[" + accounts[i].heroes + "]}";
     }
     out.heroes += "]";
     if (!out.json) {
@@ -433,8 +451,50 @@ int list_heroes(Output& out, const fs::path& root) {
     return out.report("heroes_listed", 0);
 }
 
+// Account changes for the launcher. The password, if any, comes on standard
+// input, so it never shows in a process list.
+struct AccountRequest {
+    std::string action, name, new_name;
+    bool password_stdin = false;
+};
+
+int change_account(Output& out, const fs::path& root, const AccountRequest& request) {
+    namespace storage = sanctuary::storage;
+    std::string secret;
+    if (request.password_stdin) {
+        std::getline(std::cin, secret);
+        if (!secret.empty() && secret.back() == '\r') secret.pop_back();
+        if (!secret.empty() && !storage::password::acceptable(secret)) return out.report("invalid_password", 2);
+    }
+    storage::Accounts accounts(root);
+    if (request.action == "create") {
+        if (!storage::Accounts::valid_name(request.name)) return out.report("invalid_name", 2);
+        if (accounts.find(request.name)) return out.report("account_exists", 4);
+        out.account_id = accounts.create(request.name, secret);
+        return out.report("account_created", 0);
+    }
+    const auto account = accounts.find(request.name);
+    if (!account) return out.report("account_missing", 3);
+    out.account_id = account->id;
+    if (request.action == "password") {
+        accounts.set_password(account->id, secret);
+        return out.report(secret.empty() ? "password_removed" : "password_set", 0);
+    }
+    if (request.action == "rename") {
+        if (!storage::Accounts::valid_name(request.new_name)) return out.report("invalid_name", 2);
+        if (auto other = accounts.find(request.new_name); other && other->id != account->id)
+            return out.report("account_exists", 4);
+        accounts.rename(account->id, request.new_name);
+        return out.report("account_renamed", 0);
+    }
+    // delete: never while a server holds the saves.
+    if (storage::in_use(root)) return out.report("saves_in_use", 4);
+    accounts.remove(account->id);
+    return out.report("account_deleted", 0);
+}
+
 int manage(Output& out, const fs::path& root, bool synthetic, const std::string& backup,
-           const sanctuary::play::Options& options) {
+           const sanctuary::play::Options& options, const AccountRequest& account) {
     const auto& command = out.command;
     const auto marker = root / "management-v1";
     const auto instance = root / "instance.lock";
@@ -453,6 +513,8 @@ int manage(Output& out, const fs::path& root, bool synthetic, const std::string&
         return bug_report(out, root);
     if (command == "heroes")
         return list_heroes(out, root);
+    if (command == "account")
+        return change_account(out, root, account);
     if (command == "start" && !synthetic)
         return out.report("runtime_unavailable", 3);
 
@@ -618,6 +680,8 @@ int main(int argc, char** argv) {
         bool invalid = false;
         sanctuary::play::Options options;
         bool play_flags = false;
+        AccountRequest account;
+        bool account_flags = false;
         for (int i = 1; i < argc; ++i) {
             const fs::path arg(argv[i]);
             if (arg == "--json" && !out.json) out.json = true;
@@ -648,13 +712,28 @@ int main(int argc, char** argv) {
                         std::string::npos)
                     invalid = true;
             }
+            else if (out.command == "account" && account.action.empty() &&
+                     (arg == "create" || arg == "password" || arg == "rename" || arg == "delete"))
+                account.action = arg.string();
+            else if (arg == "--name" && account.name.empty() && i + 1 < argc) {
+                const auto value = fs::path(argv[++i]).u8string();
+                account.name.assign(value.begin(), value.end());
+                account_flags = true;
+            }
+            else if (arg == "--new-name" && account.new_name.empty() && i + 1 < argc) {
+                const auto value = fs::path(argv[++i]).u8string();
+                account.new_name.assign(value.begin(), value.end());
+                account_flags = true;
+            }
+            else if (arg == "--password-stdin" && !account.password_stdin)
+                account.password_stdin = account_flags = true;
             else if (arg == "--data-dir" && root.empty() && i + 1 < argc
                      && fs::path(argv[i + 1]).native().find(fs::path("--").native()) != 0)
                 root = argv[++i];
             else if (out.command == "unknown" &&
                      (arg == "data" || arg == "simulate" || arg == "doctor" || arg == "setup" || arg == "start" ||
                       arg == "status" || arg == "stop" || arg == "backup" || arg == "restore" || arg == "play" || arg == "bugreport" ||
-                      arg == "heroes"))
+                      arg == "heroes" || arg == "account"))
                 out.command = arg.string();
             else invalid = true;
         }
@@ -662,6 +741,13 @@ int main(int argc, char** argv) {
         if (!key.empty() && out.validate) invalid = true;
         if ((out.command == "restore") != !backup.empty()) invalid = true;
         if (play_flags && out.command != "play") invalid = true;
+        if (account_flags && out.command != "account") invalid = true;
+        if (out.command == "account") {
+            const auto& a = account.action;
+            if (a.empty() || account.name.empty() || (a == "rename") != !account.new_name.empty() ||
+                (account.password_stdin && a != "create" && a != "password") || (a == "password" && !account.password_stdin))
+                invalid = true;
+        }
         // Other ports only make sense without the client, which always uses 1119.
         if (options.port_base && options.client) invalid = true;
         if (out.command == "simulate" && !invalid && !synthetic && root.empty())
@@ -676,12 +762,14 @@ int main(int argc, char** argv) {
                              "       d3sanctuary restore --data-dir DIR --backup NAME [--json]\n"
                              "       d3sanctuary play --data-dir DIR [--json] [--no-client [--port-base N]] "
                              "[--any-client]\n"
-                             "       d3sanctuary bugreport|heroes --data-dir DIR [--json]\n";
+                             "       d3sanctuary bugreport|heroes --data-dir DIR [--json]\n"
+                             "       d3sanctuary account create|password|rename|delete --data-dir DIR --name NAME "
+                             "[--new-name NAME] [--password-stdin] [--json]\n";
             return out.report("invalid_arguments", 2);
         }
         if (out.command == "data") return inspect_data(out, root, key);
         options.root = root;
-        return manage(out, root, synthetic, backup, options);
+        return manage(out, root, synthetic, backup, options, account);
     } catch (const std::exception&) {
         if (out.command == "data") return out.report("invalid_provider", 5);
         if (out.command == "simulate") return out.report("simulation_failed", 6);

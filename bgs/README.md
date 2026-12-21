@@ -21,7 +21,13 @@ This directory implements that transport with no external dependencies:
 - `connection.hpp` — per-connection state machine (upgrade → RPC), including
   local authentication, initial login data, hero creation, and hero listing.
   Socket- and TLS-independent, so it is unit-tested with synthetic bytes.
-- `heroes.hpp` — the local account's heroes and the PC client's create/list
+- `web.hpp` — the web login page. The account name and password typed there are
+  checked against `auth.db`; a right answer gets a one-time ticket (ten minutes)
+  that the client hands back in `VerifyWebCredentials`, so each connection plays
+  as its own account. Start the server with `--require-accounts` to turn away
+  unknown names and wrong passwords; without it an empty or unknown name plays as
+  the first account, as before.
+- `heroes.hpp` — each account's heroes and the PC client's create/list
   message encoding. Set `D3_DATA_DIR` to an absolute folder in private storage
   to keep accounts and heroes in its `auth.db` and `characters.db`
   ([databases](../docs/DATABASES.md)); without it heroes live in memory.

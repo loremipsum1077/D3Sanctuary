@@ -18,6 +18,7 @@
 #include "connection.hpp"
 #include "environment.hpp"
 #include "web.hpp"
+#include "../src/storage/accounts.hpp"
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -65,8 +66,16 @@ inline bool send_all(Socket s, const uint8_t *data, size_t n) {
     return true;
 }
 
+// How logins are checked: the accounts, the tickets the form hands out, and
+// whether every login needs an account and its password (friends may join).
+struct Auth {
+    sanctuary::storage::Accounts* accounts = nullptr;
+    bgs::web::Tickets tickets;
+    bool required = false;
+};
+
 // One HTTP request on the web port: read the head and any body, answer, close.
-inline void serve_web(Socket client) {
+inline void serve_web(Socket client, Auth& auth) {
     std::string request;
     char chunk[4096];
     size_t head = std::string::npos;
@@ -100,7 +109,17 @@ inline void serve_web(Socket client) {
             if (n <= 0) return;
             have += static_cast<size_t>(n);
         }
-        reply = bgs::web::answer(method, path);
+        const auto body = request.substr(head + 4, length);
+        bgs::web::Login login;
+        if (auth.accounts)
+            login = [&auth](const bgs::web::Typed& typed) {
+                try {
+                    return auth.accounts->login(typed.name, typed.secret, auth.required);
+                } catch (const std::exception&) {
+                    return std::optional<int64_t>();
+                }
+            };
+        reply = bgs::web::answer(method, path, body, login, &auth.tickets);
     }
     send_all(client, reinterpret_cast<const uint8_t*>(reply.data()), reply.size());
 }
@@ -125,8 +144,17 @@ struct Ports {
     unsigned short web = 40100, game = 6665;
 };
 
-inline void serve(Socket client, bgs::HeroStore& heroes, Ports ports) {
+inline void serve(Socket client, bgs::HeroStore& heroes, Ports ports, Auth& auth) {
     bgs::Session session(&heroes);
+    if (auth.accounts) {
+        session.redeem = [&auth](const std::string& ticket) { return auth.tickets.redeem(ticket); };
+        session.account_name = [&auth](int64_t id) {
+            try {
+                if (const auto account = auth.accounts->get(id)) return account->name;
+            } catch (const std::exception&) {}
+            return std::string();
+        };
+    }
     session.web_port = ports.web;
     session.game_port = ports.game;
     session.log = [](const std::string &m) { std::printf("[bgs] %s\n", m.c_str()); };
@@ -143,20 +171,26 @@ inline void serve(Socket client, bgs::HeroStore& heroes, Ports ports) {
     std::printf("[bgs] connection closed\n");
 }
 
-// bgs_server [port] [--web-port N] [--game-port N], with D3_DATA_DIR for the
-// saves. The same entry runs as `d3sanctuary login`.
+// bgs_server [port] [--web-port N] [--game-port N] [--require-accounts], with
+// D3_DATA_DIR for the saves. The same entry runs as `d3sanctuary login`.
+// --require-accounts makes every login name an account and give its password.
 inline int main_entry(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     // bgs_server [port] [--web-port N] [--game-port N]
     unsigned short port = 1119;
     Ports ports;
+    auto auth = std::make_unique<Auth>();
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
+        if (arg == "--require-accounts") {
+            auth->required = true;
+            continue;
+        }
         unsigned short* target = arg == "--web-port" ? &ports.web : arg == "--game-port" ? &ports.game : nullptr;
         const char* value = target ? (i + 1 < argc ? argv[++i] : "") : argv[i];
         const int number = std::atoi(value);
         if (number < 1 || number > 65535 || (!target && i != 1)) {
-            std::fprintf(stderr, "usage: bgs_server [port] [--web-port N] [--game-port N]\n");
+            std::fprintf(stderr, "usage: bgs_server [port] [--web-port N] [--game-port N] [--require-accounts]\n");
             return 2;
         }
         *(target ? target : &port) = static_cast<unsigned short>(number);
@@ -172,6 +206,7 @@ inline int main_entry(int argc, char **argv) {
     }
     std::unique_ptr<sanctuary::storage::InUse> in_use;
     std::unique_ptr<bgs::HeroStore> store;
+    std::unique_ptr<sanctuary::storage::Accounts> accounts;
     try {
         if (!saves_dir.empty()) {
             std::filesystem::create_directories(saves_dir);
@@ -182,6 +217,8 @@ inline int main_entry(int argc, char **argv) {
             }
         }
         store = std::make_unique<bgs::HeroStore>(saves_dir);
+        accounts = std::make_unique<sanctuary::storage::Accounts>(saves_dir);
+        auth->accounts = accounts.get();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "cannot open the saves: %s\n", error.what());
         return 1;
@@ -202,12 +239,13 @@ inline int main_entry(int argc, char **argv) {
         std::fprintf(stderr, "could not listen on 127.0.0.1:%u\n", ports.web);
         return 1;
     }
-    std::thread([web] {
+    Auth& shared = *auth;
+    std::thread([web, &shared] {
         for (;;) {
             const Socket client = accept(web, nullptr, nullptr);
             if (client == kInvalid) continue;
-            std::thread([client] {
-                serve_web(client);
+            std::thread([client, &shared] {
+                serve_web(client, shared);
                 close_socket(client);
             }).detach();
         }
@@ -226,8 +264,8 @@ inline int main_entry(int argc, char **argv) {
         Socket client = accept(listener, nullptr, nullptr);
         if (client == kInvalid) continue;
         std::printf("[bgs] client connected\n");
-        std::thread([client, &heroes, ports] {
-            serve(client, heroes, ports);
+        std::thread([client, &heroes, ports, &shared] {
+            serve(client, heroes, ports, shared);
             close_socket(client);
         }).detach();
     }
