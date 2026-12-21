@@ -947,6 +947,7 @@ int main() {
             sanctuary::storage::Accounts accounts(root);
             const auto ann = accounts.create("Ann");
             const auto bob = accounts.create("Bob");
+            const auto cy = accounts.create("Cy");
             Social social(root);
             HeroStore heroes;
             auto make = [&](std::unique_ptr<Session>& session) {
@@ -1109,6 +1110,16 @@ int main() {
             const auto watched = call(*b, service_hash::kPresence, 1, watch.take());
             const auto* seen = find(watched, service_hash::kChannelSubscriber, 1);
             CHECK(seen && contains(seen->body, "Ann#1001"));
+            // A friend who is not signed in still shows a name, offline.
+            ProtoWriter watch_cy;
+            watch_cy.message_field(2, make_account_id(static_cast<uint64_t>(cy)).serialize());
+            watch_cy.varint_field(3, 32);
+            const auto offline = call(*b, service_hash::kPresence, 1, watch_cy.take());
+            const auto* cy_seen = find(offline, service_hash::kChannelSubscriber, 1);
+            CHECK(cy_seen && contains(cy_seen->body, "Cy#1003"));
+            ProtoWriter query; query.message_field(1, make_account_id(static_cast<uint64_t>(cy)).serialize());
+            const auto queried = call(*b, service_hash::kPresence, 4, query.take());
+            CHECK(!queried.empty() && contains(queried[0].body, "Cy#1003"));
             a.reset();
             const auto after = pushes(*b);
             CHECK(find(after, service_hash::kChannelSubscriber, 6) != nullptr);  // offline

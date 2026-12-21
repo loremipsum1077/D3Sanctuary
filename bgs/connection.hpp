@@ -13,6 +13,7 @@
 #include "leaderboard.hpp"
 #include "social.hpp"
 #include "websocket.hpp"
+#include <algorithm>
 #include <cctype>
 #include <map>
 #include <memory>
@@ -242,7 +243,7 @@ private:
             return {};
         }
 
-        if (hash == service_hash::kPresence && msg.header.method_id >= 1 && msg.header.method_id <= 3)
+        if (hash == service_hash::kPresence && msg.header.method_id >= 1 && msg.header.method_id <= 4)
             return handle_presence(msg);
         if (hash == service_hash::kFriends)
             return handle_friends(msg);
@@ -418,8 +419,10 @@ private:
         auto out = ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
         // The session is usable only after the client receives its session
         // notification. Use the same runtime key and identity as logon.
-        ProtoWriter account; account.fixed32_field(1, 1);
-        GameAccountHandle game; game.id = 1; game.program = kProgramD3; game.region = 1;
+        // The client keys its friends lists by this identity, so it must be the
+        // account that signed in.
+        ProtoWriter account; account.fixed32_field(1, static_cast<uint32_t>(this->account()));
+        GameAccountHandle game; game.id = static_cast<uint32_t>(this->account()); game.program = kProgramD3; game.region = 1;
         ProtoWriter identity;
         identity.message_field(1, account.take());
         identity.message_field(2, game.serialize());
@@ -738,6 +741,16 @@ private:
         attach_locked();
     }
 
+    // What a friend who is not signed in shows: the battle tag, offline. Only for
+    // a local account's account entity.
+    std::vector<std::vector<uint8_t>> offline_presence(const std::vector<uint8_t> &id) {
+        if (number(id, 1) != kAccountIdHigh) return {};
+        const auto other = entity_account(id);
+        if (!other || (account_name && account_name(other).empty())) return {};
+        return {field_operation(kProgramBnet, 1, 2, variant_bool(false)),
+                field_operation(kProgramBnet, 1, 4, variant_string(battle_tag_of(other)))};
+    }
+
     // Stores presence fields and tells everyone who listens to the entity.
     void set_presence_locked(const std::vector<uint8_t> &id, const std::vector<std::vector<uint8_t>> &ops) {
         if (ops.empty()) return;
@@ -805,6 +818,27 @@ private:
         auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
         std::lock_guard<std::mutex> lock(social_->mutex());
         attach_locked();
+        if (method == 4) {  // Query: QueryResponse { repeated Field field = 2 }
+            const auto id = child(msg.body, 1);
+            std::vector<std::string> wanted;
+            ProtoReader in(msg.body);
+            while (!in.done()) {
+                WireType type;
+                if (in.tag(type) == 2 && type == WireType::Bytes) {
+                    const auto key = in.bytes();
+                    wanted.emplace_back(key.begin(), key.end());
+                } else in.skip(type);
+            }
+            auto known = social_->presence(id);
+            if (known.empty())
+                for (const auto &op : offline_presence(id)) known[presence_key(op)] = op;
+            ProtoWriter resp;
+            for (const auto &[key, op] : known)
+                if (wanted.empty() || std::find(wanted.begin(), wanted.end(), key) != wanted.end())
+                    resp.message_field(2, child(op, 1));
+            log("PresenceService.Query -> QueryResponse");
+            return ws::encode(ws::Binary, build_response(msg.header, resp.take(), 0));
+        }
         if (method == 2) {
             social_->unlisten(account(), number(msg.body, 3));
             log("PresenceService.Unsubscribe -> NoData");
@@ -828,6 +862,7 @@ private:
         social_->listen(account(), object, id);
         std::vector<std::vector<uint8_t>> stored;
         for (const auto &item : social_->presence(id)) stored.push_back(item.second);
+        if (stored.empty()) stored = offline_presence(id);
         log("PresenceService.Subscribe -> NoData, " + std::to_string(stored.size()) + " stored field(s)");
         if (stored.empty()) return out;
         ProtoWriter presence;
@@ -1057,9 +1092,11 @@ private:
         chat.string_field(1, "D3_GeneralChat");
         chat.fixed32_field(3, chat_locale_);
         chat.varint_field(4, 1);
+        // Without max_members the client reads the channel as full and keeps looking.
         ProtoWriter state;
+        state.varint_field(1, 1000);
         state.string_field(8, "D3_GeneralChat");
-        state.string_field(10, chat_type_);
+        if (!chat_type_.empty()) state.string_field(10, chat_type_);
         state.fixed32_field(11, kProgramD3);
         state.message_field(100, chat.take());
         return state.take();
@@ -1365,7 +1402,7 @@ private:
     std::map<uint64_t, int64_t> channels_;  // Server channel object -> channel number.
     std::set<std::vector<uint8_t>> own_entities_;
     uint32_t chat_locale_ = 0x656E5553;  // 'enUS'
-    std::string chat_type_ = "chat";
+    std::string chat_type_;  // As the client asked for it; none means "default".
     Social local_social_;
     Social* social_;
     std::shared_ptr<Outbox> outbox_ = std::make_shared<Outbox>();
