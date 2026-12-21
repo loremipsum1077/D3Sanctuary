@@ -52,6 +52,30 @@ static std::vector<uint8_t> client_frame(uint8_t opcode, const std::vector<uint8
 int main() {
     using namespace bgs;
 
+    // --- the full game's content licenses, so nothing shows as the Starter Edition ---
+    {
+        const auto list = full_game_content_licenses();
+        ProtoReader in(list.data(), list.size());
+        std::vector<uint64_t> ids;
+        while (!in.done()) {
+            WireType type;
+            CHECK(in.tag(type) == 1 && type == WireType::Bytes);
+            const auto entry = in.bytes();
+            ProtoReader license(entry.data(), entry.size());
+            uint64_t id = 99, quantity = 0;
+            while (!license.done()) {
+                WireType t;
+                const auto field = license.tag(t);
+                if (field == 1) id = license.varint();
+                else if (field == 3) quantity = license.varint();
+                else license.skip(t);
+            }
+            CHECK(quantity == 1);
+            ids.push_back(id);
+        }
+        CHECK((ids == std::vector<uint64_t>{0, 1, 2, 3, 4, 20}));
+    }
+
     // --- protobuf roundtrip ---
     {
         ProtoWriter w;
