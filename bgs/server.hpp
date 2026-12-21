@@ -90,7 +90,7 @@ inline void serve_web(Socket client, Auth& auth) {
     const auto space = first.find(' '), second = first.find(' ', space + 1);
     if (space == std::string::npos || second == std::string::npos) return;
     const auto method = first.substr(0, space), path = first.substr(space + 1, second - space - 1);
-    // Read and drop the body, so the client sees its whole post taken.
+    // Read the whole body: a login post carries the account typed on the page.
     size_t length = 0;
     for (size_t at = line_end + 2; at < head;) {
         const auto end = request.find("\r\n", at);
@@ -107,6 +107,7 @@ inline void serve_web(Socket client, Auth& auth) {
         while (have < length) {
             const int n = recv(client, chunk, sizeof chunk, 0);
             if (n <= 0) return;
+            request.append(chunk, static_cast<size_t>(n));
             have += static_cast<size_t>(n);
         }
         const auto body = request.substr(head + 4, length);

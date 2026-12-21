@@ -127,8 +127,9 @@ inline std::string answer(const std::string& method, const std::string& path, co
     if (method == "POST" && path == "/battlenet/login") {
         if (!login || !tickets)
             return response(200, R"({"authentication_state": "DONE", "login_ticket": ")" + ticket() + "\"}", json);
-        const auto entered = typed(body);
-        const auto account = entered ? login(*entered) : std::nullopt;
+        // A body in another shape counts as an empty form: local play still
+        // opens the first account, and a server that requires accounts refuses.
+        const auto account = login(typed(body).value_or(Typed{}));
         if (!account) {
             // The form again, with the reason, as the real page answers a wrong password.
             auto form = login_form();
