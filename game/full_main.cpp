@@ -303,6 +303,9 @@ void apply_request(GameParams& params) {
     if (request.handicap >= 0 && request.handicap <= 32) params.nHandicapLevel = static_cast<int32>(request.handicap);
     if (request.monster_level >= 1 && request.monster_level <= 200)
         params.nMonsterLevel = static_cast<int32>(request.monster_level);
+    // Resuming a save puts the hero back at its last campaign quest, which would turn
+    // an Adventure Mode game into a campaign one. The client names the hero to resume.
+    params.bResumeFromSave = params.eAct != ACT_OPEN_WORLD && request.resume_hero != 0 ? TRUE : FALSE;
     if (params.eAct != ACT_OPEN_WORLD && request.quest != -1) {
         params.snoInitialQuest = static_cast<SNO>(request.quest);
         params.nInitialQuestStepUID = static_cast<int32>(request.step);
