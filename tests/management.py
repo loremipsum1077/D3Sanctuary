@@ -458,6 +458,31 @@ class Management(unittest.TestCase):
         self.account("invalid_arguments", 2, "rename", "--name", "Deckard")
         self.call("heroes", "invalid_arguments", 2, "--name", "Deckard")
 
+    def test_settings(self):
+        self.call("setup", "configured")
+        self.call("settings", "settings_listed")
+        by_id = {s["id"]: s for s in self.event["settings"]}
+        self.assertEqual(by_id["season"]["value"], 1)
+        self.assertEqual(by_id["darkAlchemy"]["default"], 1)
+        self.assertFalse((self.root / "settings.json").exists())
+        self.call("settings", "settings_saved", 0, "--set", "season=30", "--set", "doubleGoblins=1")
+        by_id = {s["id"]: s for s in self.event["settings"]}
+        self.assertEqual((by_id["season"]["value"], by_id["doubleGoblins"]["value"]), (30, 1))
+        stored = json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored, {"Schema": 1, "Values": {"doubleGoblins": 1, "season": 30}})
+        self.call("settings", "unknown_setting", 2, "--set", "Perk.CommunityEventEnabled=1")
+        self.call("settings", "invalid_setting_value", 2, "--set", "season=0")
+        self.call("settings", "invalid_setting_value", 2, "--set", "doubleGoblins=yes")
+        self.call("settings", "invalid_arguments", 2, "--set", "season")
+        self.call("heroes", "invalid_arguments", 2, "--set", "season=2")
+        self.call("settings", "settings_saved", 0, "--set", "season=1")  # The default is not stored.
+        stored = json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored["Values"], {"doubleGoblins": 1})
+        (self.root / "settings.json").write_text("{", encoding="utf-8")
+        self.call("settings", "settings_invalid", 5)
+        self.call("settings", "settings_saved", 0, "--reset", "all")
+        self.assertEqual(json.loads((self.root / "settings.json").read_text(encoding="utf-8"))["Values"], {})
+
     def test_heroes(self):
         import sqlite3
         self.call("setup", "configured")

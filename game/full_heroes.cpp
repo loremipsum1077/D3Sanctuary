@@ -46,8 +46,15 @@ bool read_stored_hero(const std::string& data_dir, uint64_t id, StoredHero& out)
         auto* store = get(data_dir);
         const auto hero = store->hero(static_cast<int64_t>(id));
         if (!hero) return false;
-        out = {static_cast<uint64_t>(hero->id), hero->name, hero->class_gbid, hero->hardcore, hero->female,
-               hero->progress, store->account_save(hero->account, hero->hardcore)};
+        out = {};
+        out.id = static_cast<uint64_t>(hero->id);
+        out.name = hero->name;
+        out.type = hero->class_gbid;
+        out.hardcore = hero->hardcore;
+        out.female = hero->female;
+        out.seasonal = hero->seasonal;
+        out.progress = hero->progress;
+        out.account = store->account_save(hero->account, hero->hardcore, hero->seasonal);
         return true;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "heroes: %s\n", error.what());

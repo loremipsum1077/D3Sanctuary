@@ -17,6 +17,7 @@
 #include "X/Common/GameSwig.h"
 #include "X/Common/Movement/ActorMovement.h"
 #include "X/Common/Networking/GameMessage.h"
+#include "X/Common/OnlineService/OnlineService.h"
 #include "X/Common/Partition.h"
 #include "X/Common/Player.h"
 #include "X/Common/Protobuf/Account.pb.h"
@@ -121,8 +122,11 @@ void create_hero(Member& member) {
     if (stored.account.empty() ||
         !account->ParseFromArray(stored.account.data(), static_cast<int>(stored.account.size()))) {
         account->Clear();
-        account->add_partitions()->set_partition_id(stored.hardcore ? ACCOUNT_PARTITION_HARDCORE
-                                                                    : ACCOUNT_PARTITION_NORMAL);
+        // The game reads and writes the account's first partition, the one for this mode.
+        const D3AccountPartition partition =
+            stored.seasonal ? (stored.hardcore ? ACCOUNT_PARTITION_SEASON_HARDCORE : ACCOUNT_PARTITION_SEASON_NORMAL)
+                            : (stored.hardcore ? ACCOUNT_PARTITION_HARDCORE : ACCOUNT_PARTITION_NORMAL);
+        account->add_partitions()->set_partition_id(partition);
     }
     member.hero = new D3::Hero::SavedDefinition;
     D3::Hero::SavedDefinition* hero = member.hero;
@@ -135,10 +139,18 @@ void create_hero(Member& member) {
     digest.set_hero_name(stored.name.c_str());
     digest.set_gbid_class(type);
     digest.set_player_flags((stored.hardcore ? 1 : 0) | (stored.female ? 2 : 0));
+    // A seasonal hero belongs to the season that is running when it first plays.
+    if (stored.seasonal) digest.set_season_created(OnlineService::GetSeasonNum());
     digest.mutable_hero_id()->set_id_high(0);
     digest.mutable_hero_id()->set_id_low(stored.id);
     GBHandle handle(GB_HEROS, type);
     handle.Export(*hero->mutable_saved_attributes()->mutable_gb_handle());
+}
+
+// D3_SYNTHETIC_SEASONAL=1 checks a seasonal game without a client.
+bool synthetic_seasonal() {
+    const char* seasonal = std::getenv("D3_SYNTHETIC_SEASONAL");
+    return seasonal && std::strcmp(seasonal, "1") == 0;
 }
 
 // A synthetic hero for the in-process guests, when no save fills the slot.
@@ -147,6 +159,7 @@ void ensure_synthetic(int slot) {
     if (member.used) return;
     member.used = true;
     member.stored = StoredHero{static_cast<uint64_t>(slot + 1), slot ? "Companion" : "Synthetic"};
+    member.stored.seasonal = synthetic_seasonal();
     create_hero(member);
 }
 
@@ -265,6 +278,11 @@ int join_party(const std::string& store, unsigned long long id, std::string& why
             why = found.hardcore ? "a hardcore hero cannot join a normal game" : "only hardcore heroes can join this game";
             return -1;
         }
+        if (member.stored.seasonal != found.seasonal) {
+            why = found.seasonal ? "a seasonal hero cannot join a non-seasonal game"
+                                 : "only seasonal heroes can join this game";
+            return -1;
+        }
     }
     if (free < 0) {
         why = "the game is full";
@@ -299,6 +317,14 @@ bool hero_is_hardcore() {
     for (const Member& member : party)
         if (member.used) return member.stored.hardcore;
     return false;
+}
+
+bool hero_is_seasonal() {
+    std::lock_guard lock(hero_mutex);
+    for (const Member& member : party)
+        if (member.used) return member.stored.seasonal;
+    // The check creates its game before its synthetic heroes join.
+    return synthetic_seasonal();
 }
 
 Guest::~Guest() { drop(); }

@@ -50,4 +50,5 @@ int join_party(const std::string& store, unsigned long long id, std::string& why
 void leave_party(int slot);  // After its player has left the game.
 int party_count();
 bool hero_is_hardcore();
+bool hero_is_seasonal();
 unsigned guest_hero_saves();  // How often the original save path stored the hero.

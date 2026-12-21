@@ -339,11 +339,13 @@ public:
         return id;
     }
 
-    // The saved account definition for normal or hardcore heroes, empty if none.
-    std::string account_save(int64_t account, bool hardcore) {
+    // The saved account definition for normal or hardcore, seasonal or
+    // non-seasonal heroes, empty if none.
+    std::string account_save(int64_t account, bool hardcore, bool seasonal = false) {
         std::lock_guard<std::mutex> lock(mutex_);
-        Statement query(characters_.get(), "SELECT data FROM account_saves WHERE account_id = ? AND hardcore = ?");
-        query.bind(1, account).bind(2, hardcore);
+        Statement query(characters_.get(),
+            "SELECT data FROM account_saves WHERE account_id = ? AND hardcore = ? AND seasonal = ?");
+        query.bind(1, account).bind(2, hardcore).bind(3, seasonal);
         return query.step() ? query.blob(0) : std::string();
     }
 
@@ -353,11 +355,12 @@ public:
         if (progress.empty() || account.empty()) throw Error("an empty save");
         std::lock_guard<std::mutex> lock(mutex_);
         Transaction transaction(characters_);
-        Statement owner(characters_.get(), "SELECT account_id, hardcore FROM heroes WHERE id = ?");
+        Statement owner(characters_.get(), "SELECT account_id, hardcore, seasonal FROM heroes WHERE id = ?");
         owner.bind(1, hero);
         if (!owner.step()) throw Error("no such hero");
         const auto account_id = owner.integer(0);
         const bool hardcore = owner.integer(1) != 0;
+        const bool seasonal = owner.integer(2) != 0;
         const auto stamp = now();
         Statement update_hero(characters_.get(),
             "UPDATE heroes SET progress = ?, level = coalesce(?, level), last_played = ? WHERE id = ?");
@@ -366,9 +369,9 @@ public:
         else update_hero.bind_null(2);
         update_hero.bind(3, stamp).bind(4, hero).run();
         Statement shared(characters_.get(),
-            "INSERT INTO account_saves (account_id, hardcore, data, saved) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT (account_id, hardcore) DO UPDATE SET data = excluded.data, saved = excluded.saved");
-        shared.bind(1, account_id).bind(2, hardcore).bind_blob(3, account).bind(4, stamp).run();
+            "INSERT INTO account_saves (account_id, hardcore, seasonal, data, saved) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT (account_id, hardcore, seasonal) DO UPDATE SET data = excluded.data, saved = excluded.saved");
+        shared.bind(1, account_id).bind(2, hardcore).bind(3, seasonal).bind_blob(4, account).bind(5, stamp).run();
         transaction.commit();
     }
 

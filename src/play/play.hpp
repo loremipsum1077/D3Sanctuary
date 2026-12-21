@@ -5,6 +5,7 @@
 #include "../data_json.hpp"
 #include "client_builds.hpp"
 #include "process.hpp"
+#include "settings.hpp"
 #include "sha256.hpp"
 #include <algorithm>
 #include <ctime>
@@ -243,8 +244,10 @@ private:
                       number(ports_.login), "--certdir", data / "tls"},
               {}, ports_.tls, 60s);
 #endif
-        start("game", {config_.game_server, config_.game_data},
-              {{"D3_DATA_DIR", utf8(data)}, {"D3_SERVE_PORT", number(ports_.game)}}, ports_.game, 600s,
+        // Seasons and events chosen for this data folder (settings.json).
+        std::map<std::string, std::string> game_env{{"D3_DATA_DIR", utf8(data)}, {"D3_SERVE_PORT", number(ports_.game)}};
+        if (!game_settings_.empty()) game_env["D3_SETTINGS"] = game_settings_;
+        start("game", {config_.game_server, config_.game_data}, game_env, ports_.game, 600s,
               config_.game_server.parent_path());
         // The gateway is this program, started again in gateway mode.
         std::vector<fs::path> gateway{self_path(), "gateway", "--console", tables_ / "console-messages.tsv", "--pc",
@@ -348,6 +351,11 @@ private:
         need(config_.checkout / "bgs/tls_front.py", "program_missing", "tls");
 #endif
         need(attributes(), "decomp_missing", "gateway");
+        try {
+            game_settings_ = settings::environment(settings::load(options_.root));
+        } catch (const settings::Invalid&) {
+            throw Failure("settings_invalid", 3);
+        }
         if (!fs::is_directory(config_.game_data)) throw Failure("game_data_missing", 3, "game");
         check_client();
         // The address must belong to this computer, or nothing could listen on it.
@@ -503,7 +511,7 @@ private:
     uint32_t host_ = INADDR_LOOPBACK;  // Where clients reach the servers.
     Config config_;
     fs::path logs_, tables_;
-    std::string client_hash_;
+    std::string client_hash_, game_settings_;
     Job job_;
     Network network_;
     std::vector<Service> services_;
