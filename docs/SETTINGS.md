@@ -15,6 +15,8 @@ Only the settings in [src/play/settings.hpp](../src/play/settings.hpp) can be ch
 | season | `season` (season number), `seasonState` (0 not started, 1 running, 2 ended) |
 | event | `darkening` (Darkening of Tristram: -1 by the calendar, 0 announced, 1 running; its portal is in the centre of the Old Ruins in Adventure Mode), `anniversaryBuff` (the anniversary experience and magic find buff), `communityEvent` (turns the buffs below on), `communityEventSeasonOnly` |
 | buff | `bonusExperience`, `bonusGold`, `bonusLegendary` (whole percents), `doubleGoblins`, `doubleBountyBags`, `doubleBloodShards`, `doubleRiftKeystones`, `royalGrandeur`, `legacyOfNightmares` |
+| rules | Server rules (below): `experienceRate`, `legendaryDropRate`, `itemDropRate` (whole percents, 100 is the game's own rate) |
+| followers | `allFollowers` (below) |
 | theme | Season themes: `triunesWill`, `pandemonium`, `kanaiPowers`, `trialsOfTempests`, `shadowClones`, `fourthCubeSlot`, `etherealItems`, `soulShards`, `swarmRifts`, `sanctifiedItems`, `darkAlchemy`, `paragonCap`, `nestedRifts` |
 
 ```sh
@@ -25,6 +27,36 @@ d3sanctuary settings --data-dir DIR --reset all
 The buffs reach each player as the game's own community buff, on the server, so the unmodified PC client shows what
 the server sends. Which of them work end to end with the PC client is still being checked; see
 [status](status/README.md).
+
+## Server rules
+
+The season and event settings are the game's own. The server rules are ours: the game never had them, so the full
+server defines them as settings of its own (`Sanctuary.ExperienceRate` and so on, in
+[game/full_rules.cpp](../game/full_rules.cpp)) and a few compile-time changes to the original server code read them
+([game/rules_overlay.py](../game/rules_overlay.py)). Each change finds one exact spot in the source checkout and stops
+the build if that spot is missing, so a different checkout never gets half a rule. At their defaults the rules change
+nothing. They apply to everyone in the game, from the next time the game server starts.
+
+- `experienceRate` (0 to 10000%): every grant of experience, from kills, quests, bounties and rifts, so levels and
+  paragon levels come that much faster. 0 turns experience off. It stacks with `bonusExperience` and the game's own
+  bonuses. Challenge Rifts still give none, as in the game.
+- `legendaryDropRate` (0 to 10000%): the chance of every legendary and set item roll, on top of magic find, the
+  difficulty and rift bonuses and `bonusLegendary`.
+- `itemDropRate` (0 to 10000%): the chance of every other item roll in the monster and chest loot tables (magic and
+  rare items, gems, gold, potions and crafting materials). A roll that already always drops stays one item. Nested
+  tables keep their own chance, so the rate counts once.
+- `allFollowers` (on or off): once your chosen follower is out, the other followers you have hired before come out
+  beside it, one a second, each with its own gear, skills and level from your stable. Nothing in the save changes.
+  The game's rules stay: followers only when you play alone, and not in Greater Rifts, boss fights, the Challenge
+  Rift or PvP. Dismissing a follower sends all of them away; hiring one that is already out makes it your chosen
+  follower. Levelling, saving, gear and skill changes, revival and leaving a world apply to every follower out.
+  Turned off, the extra followers go back to the stable within a second.
+
+```sh
+d3sanctuary settings --data-dir DIR --set experienceRate=300 --set legendaryDropRate=200 --set allFollowers=1
+```
+
+TownPortal shows these on its Server rules page.
 
 ## Seasonal heroes
 
