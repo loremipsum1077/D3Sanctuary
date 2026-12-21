@@ -26,6 +26,7 @@
 #include "X/Sigma/Sigma.h"
 #include "X/Sigma/DataStructures/XVar.h"
 #include "X/Common/OnlineService/OnlineService.h"
+#include "full_challenge.hpp"
 #include "full_files.hpp"
 #include "full_guest.hpp"
 #include "full_heroes.hpp"
@@ -270,6 +271,8 @@ bool visit_together(SGameID game) {
 // (bgs/game_request.hpp): Campaign or Adventure Mode, act, quest and difficulty.
 struct GameRequest {
     long long act = ACT_1, quest = -1, step = -1, handicap = 0, monster_level = -1, resume_hero = 0;
+    long long game_type = 0, challenge_number = 0, challenge_end = 0;
+    std::string challenge_file;
 };
 std::string request_folder;
 
@@ -282,6 +285,10 @@ bool read_request(GameRequest& request) {
         const auto equals = line.find('=');
         if (equals == std::string::npos) continue;
         const std::string name = line.substr(0, equals);
+        if (name == "challenge_file") {
+            request.challenge_file = line.substr(equals + 1);
+            continue;
+        }
         const long long value = std::atoll(line.c_str() + equals + 1);
         if (name == "act") request.act = value;
         else if (name == "quest") request.quest = value;
@@ -289,6 +296,9 @@ bool read_request(GameRequest& request) {
         else if (name == "handicap") request.handicap = value;
         else if (name == "monster_level") request.monster_level = value;
         else if (name == "resume_hero") request.resume_hero = value;
+        else if (name == "game_type") request.game_type = value;
+        else if (name == "challenge_number") request.challenge_number = value;
+        else if (name == "challenge_end") request.challenge_end = value;
     }
     return true;
 }
@@ -298,6 +308,16 @@ bool read_request(GameRequest& request) {
 void apply_request(GameParams& params) {
     GameRequest request;
     if (!read_request(request)) return;
+    // A Challenge Rift: the hero, account and rift all come from the challenge file.
+    if (request.game_type == GT_CHALLENGE_RIFTS && !request.challenge_file.empty() && request.challenge_number > 0 &&
+        load_challenge(request.challenge_file, static_cast<uint32_t>(request.challenge_number), request.challenge_end)) {
+        params.eGameType = GT_CHALLENGE_RIFTS;
+        params.eAct = ACT_1;
+        params.nHandicapLevel = 0;
+        params.bResumeFromSave = FALSE;
+        std::printf("game request: challenge rift %lld\n", request.challenge_number);
+        return;
+    }
     const bool campaign_act = request.act >= ACT_1 && request.act <= ACT_MAX_CAMPAIGN && request.act % 100 == 0;
     if (campaign_act || request.act == ACT_OPEN_WORLD) params.eAct = static_cast<Act>(request.act);
     if (request.handicap >= 0 && request.handicap <= 32) params.nHandicapLevel = static_cast<int32>(request.handicap);
@@ -336,6 +356,7 @@ bool start_game(SGameID& game, uint32 seed, uint32 ticks) {
         // the original start and dispose paths do.
         Blizzard::Lock::ScopedMutex lock(sgtServerIdleMutex);
         game = SGameInitializeGame(params, nullptr);
+        if (game != SGAMEID_INVALID && params.eGameType == GT_CHALLENGE_RIFTS) apply_challenge(game);
     }
     if (game == SGAMEID_INVALID) return fail("no game");
     stage("ticks");

@@ -24,6 +24,7 @@ struct GameRequest {
     int64_t monster_level = -1;
     uint64_t resume_hero = 0;   // The hero whose save the game resumes, or 0.
     std::string game_tag;
+    std::string extra;          // More "name=value" lines, such as the challenge to play.
 };
 
 inline int64_t zigzag(uint64_t v) { return static_cast<int64_t>(v >> 1) ^ -static_cast<int64_t>(v & 1); }
@@ -78,7 +79,7 @@ inline std::string game_request_text(const GameRequest& r) {
     std::ostringstream out;
     out << "act=" << r.act << "\nquest=" << r.sno_quest << "\nstep=" << r.quest_step << "\nhandicap=" << r.handicap
         << "\nmonster_level=" << r.monster_level << "\nresume_hero=" << r.resume_hero << "\nflags=" << r.creation_flags
-        << "\n";
+        << "\ngame_type=" << r.game_type << "\n" << r.extra;
     return out.str();
 }
 

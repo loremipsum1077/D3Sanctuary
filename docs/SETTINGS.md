@@ -34,3 +34,27 @@ offer a seasonal hero. A seasonal hero's game is created as a seasonal game, and
 account progress (paragon, stash, crafters), apart from non-seasonal heroes, as on Blizzard's servers. Seasonal and
 non-seasonal heroes cannot play in the same game, like hardcore and normal heroes. `D3_SYNTHETIC_SEASONAL=1` makes the
 game server's synthetic check heroes seasonal, to check a seasonal game without a client.
+
+## Challenge Rifts
+
+Challenge Rifts need challenge files, which this project does not include. Blizzard's servers handed out one
+challenge a week as `challengerift_<n>.dat` (a `WeeklyChallengeData`: the rift, and the hero and account to play
+it with). Put your own copies in `rift_data` in the data folder:
+
+```
+<data folder>/rift_data/challengerift_00.dat
+<data folder>/rift_data/challengerift_01.dat
+...
+```
+
+- With at least one valid file, the login server unlocks the Challenge Rift tab (`completed_solo_rift` in the
+  account digest) and sends `ChallengeRift.ChallengeRiftEnabled=1` and `ChallengeRift.ChallengeNumber` to the client.
+  Without files it sends `ChallengeRift.ChallengeRiftEnabled=0`.
+- Each week (from Monday 00:00 UTC) plays the next distinct file in number order. Identical copies count once, and
+  files that are not challenge data are skipped. The challenge number counts the weeks since 5 January 2026, so every
+  week has a new number and a new reward.
+- `challengerift_config.dat` is not needed. The server sets the challenge number and its end, a week from Monday.
+- The client's hero data request (custom message 32) is answered with the file's hero and the time to beat. When
+  the client starts the challenge, the login server names the file in the game request. The game server then plays
+  that rift, with the borrowed hero and account, and keeps nothing of the hero afterwards. The score goes to the local
+  leaderboards (docs/PLAY.md).

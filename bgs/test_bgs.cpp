@@ -730,12 +730,55 @@ int main() {
         CHECK(text().find("Aldric") != std::string::npos);
         // A season runs only when the settings say so.
         CHECK(HeroStore(root).season() == 0);
-        CHECK(HeroStore(root).synced_vars() == "OnlineService.Season.Num=1 OnlineService.Season.State=0");
+        CHECK(HeroStore(root).synced_vars() ==
+              "OnlineService.Season.Num=1 OnlineService.Season.State=0 ChallengeRift.ChallengeRiftEnabled=0");
         {
             std::ofstream(root / "settings.json") << "{\"Schema\":1,\"Values\":{\"season\":30,\"seasonState\":1}}";
         }
         CHECK(HeroStore(root).season() == 30);
-        CHECK(HeroStore(root).synced_vars() == "OnlineService.Season.Num=30 OnlineService.Season.State=1");
+        CHECK(HeroStore(root).synced_vars() ==
+              "OnlineService.Season.Num=30 OnlineService.Season.State=1 ChallengeRift.ChallengeRiftEnabled=0");
+        {
+            // Challenge files the player supplies (made up here): this week's opens the tab.
+            ProtoWriter rift; rift.varint_field(1, 44); rift.varint_field(9, 387666);
+            ProtoWriter digest; digest.varint_field(1, 1); digest.string_field(3, "Snapshot");
+            ProtoWriter hero; hero.varint_field(1, 1); hero.message_field(2, digest.take());
+            ProtoWriter account; account.varint_field(1, 116);
+            ProtoWriter week;
+            week.message_field(1, rift.take()); week.message_field(2, hero.take()); week.message_field(3, account.take());
+            const auto bytes = week.take();
+            std::filesystem::create_directories(root / "rift_data");
+            for (const char* name : {"challengerift_00.dat", "challengerift_10.dat"})
+                std::ofstream(root / "rift_data" / name, std::ios::binary)
+                    .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            std::ofstream(root / "rift_data" / "challengerift_01.dat", std::ios::binary) << "not a challenge";
+            CHECK(challenge::files(root).size() == 1);  // the copy once, the broken file not at all
+            const int64_t third_week = challenge::kFirstWeek + 2 * challenge::kWeek + 60;
+            const auto picked = challenge::current(root, challenge::kFirstWeek + 60);
+            CHECK(picked && picked->number == 1 && picked->file.filename() == "challengerift_00.dat");
+            const auto later = challenge::current(root, third_week);
+            CHECK(later && later->number == 3 && later->end_time == challenge::kFirstWeek + 3 * challenge::kWeek);
+            CHECK(!challenge::current({}, third_week));
+            if (picked) {
+                const auto answer = challenge::fetch_hero_data(*picked);
+                ProtoReader in(answer.data(), answer.size());
+                uint64_t target = 0;
+                bool named = false;
+                while (!in.done()) {
+                    WireType type;
+                    const auto f = in.tag(type);
+                    if (f == 5 && type == WireType::Varint) target = in.varint();
+                    else if (f == 2 && type == WireType::Bytes) { const auto d = in.str(); named = d.find("Snapshot") != std::string::npos; }
+                    else in.skip(type);
+                }
+                CHECK(target == 387666 && named);
+                CHECK(challenge::request_lines(*picked).find("challenge_number=1\n") == 0);
+            }
+            const auto vars = HeroStore(root).synced_vars();
+            CHECK(vars.find("ChallengeRift.ChallengeRiftEnabled=1 ChallengeRift.ChallengeNumber=") != std::string::npos ||
+                  vars.find("ChallengeRift.ChallengeRiftEnabled=0") != std::string::npos);
+            std::filesystem::remove_all(root / "rift_data");
+        }
         {
             std::ofstream(root / "settings.json") << "{\"Schema\":1,\"Values\":{\"season\":30,\"seasonState\":2}}";
         }

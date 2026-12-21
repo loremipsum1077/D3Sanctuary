@@ -389,6 +389,14 @@ private:
                 return ws::encode(ws::Binary, build_response(msg.header, {}, 1));
             }
         }
+        if (req.msg_id == challenge::kFetchHeroData) {
+            if (const auto week = heroes_->challenge()) {
+                d3_reply = challenge::fetch_hero_data(*week);
+                log("  -> ChallengeRiftFetchHeroDataResponse (challenge " + std::to_string(week->number) + ")");
+            } else {
+                log("  -> no challenge files in the data folder");
+            }
+        }
         if (req.msg_id == leaderboard::kList) d3_reply = leaderboard::list(heroes_->saves(), req.payload, account());
         if (req.msg_id == leaderboard::kFetchScores) d3_reply = leaderboard::fetch_scores(heroes_->saves(), req.payload);
         if (req.msg_id == 6) {
@@ -496,7 +504,8 @@ private:
                                                                        kInitialLoginServiceId,
                                                                        heroes_->digest_list(account()),
                                                                        heroes_->season(),
-                                                                       heroes_->synced_vars())));
+                                                                       heroes_->synced_vars(),
+                                                                       heroes_->challenge().has_value())));
         server_token_ += 2;
         return notif;
     }
@@ -582,7 +591,15 @@ private:
             if (std::string(name.begin(), name.end()) == "GameCreateParams")
                 params = child(child(attr, 2), 5);
         }
-        if (const auto request = parse_game_request(params)) {
+        if (auto request = parse_game_request(params)) {
+            if (request->game_type == kChallengeGameType) {
+                if (const auto week = heroes_->challenge()) {
+                    request->extra = challenge::request_lines(*week);
+                    log("  challenge rift " + std::to_string(week->number) + " from " + week->file.filename().string());
+                } else {
+                    log("  challenge rift asked for, but the data folder has no challenge files");
+                }
+            }
             log("  game request: act=" + std::to_string(request->act) + " quest=" + std::to_string(request->sno_quest) +
                 " step=" + std::to_string(request->quest_step) + " handicap=" + std::to_string(request->handicap) +
                 " resume_hero=" + std::to_string(request->resume_hero));
@@ -1395,6 +1412,7 @@ private:
         return out;
     }
 
+    static constexpr int64_t kChallengeGameType = 6;  // GT_CHALLENGE_RIFTS
     static constexpr uint32_t kErrorInternal = 1, kErrorNotFound = 5003, kErrorAlreadyExists = 5004;
     static constexpr uint64_t kPartyChannelObject = 1, kChatChannelObject = 2;
     uint64_t next_object_ = 100;
