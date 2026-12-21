@@ -46,10 +46,13 @@ public:
     // The account's name, for the battle tag the client shows.
     std::function<std::string(int64_t)> account_name;
     uint16_t game_port = 6665;
+    // The address the client reaches the web page and the gateway at: this
+    // computer, or its address on a private network when friends join.
+    std::string host = "127.0.0.1";
     // The web-auth login URL pushed to the client after Logon. The client opens it
     // to complete its credential step.
     std::string web_url(const char* path) const {
-        return "http://127.0.0.1:" + std::to_string(web_port) + path;
+        return "http://" + host + ":" + std::to_string(web_port) + path;
     }
 
     // True once the peer should be disconnected (bad handshake or a close frame).
@@ -627,7 +630,7 @@ private:
         auto out = ws::encode(ws::Binary, build_response(msg.header, resp.take(), 0));
 
         ProtoWriter address;
-        address.string_field(1, "127.0.0.1");
+        address.string_field(1, host);
         address.varint_field(2, game_port);
         ProtoWriter connect;
         connect.message_field(1, address.take());

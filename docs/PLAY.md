@@ -54,6 +54,32 @@ output in `logs/<UTC time>/<id>.log`. The ten newest runs are kept. Play checks 
 job object, so they all end if `d3sanctuary` ends. When the client closes, play waits five seconds for the game server
 to save, then stops the programs in reverse order. `d3sanctuary stop` stops the client and the programs the same way.
 
+## Playing with friends
+
+Up to four players share one game. The host's computer runs every server; each friend runs only the guarded client.
+Nothing is ever opened to the internet: the servers listen on one private address of the host, and friends reach it
+over the same home network or over a private network that only invited people can join, such as Tailscale, ZeroTier or
+WireGuard. There are no public game lists, no port forwarding and no relays.
+
+```sh
+d3sanctuary play --data-dir DIR --host 192.168.1.20   # the host, at its own private address
+d3sanctuary play --data-dir DIR --join 192.168.1.20   # each friend, at the host's address
+```
+
+- `--host` takes a private IPv4 address of the host: 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16 on a home network,
+  or 100.64.0.0/10 on an overlay such as Tailscale. Play refuses any other address, and refuses with
+  `host_unavailable` when the address does not belong to this computer.
+- The TLS front, the web login page and the gateway listen on that address instead of 127.0.0.1. The login and game
+  servers stay on loopback behind them.
+- Hosting turns on `--require-accounts`: everyone signs in on the game's login page with an account name and password
+  that the host made (`d3sanctuary account create --name NAME --password-stdin`, or TownPortal's Accounts page).
+- `--join` starts only the guarded client. The guard then resolves `*.battle.net` to the host's address and allows
+  connections to loopback and that one address, nothing else; the real service never uses those ranges.
+  The friend needs the same client build, the launcher and `play.json` with `Client` and `Launcher`
+  (the other keys are not used when joining).
+- Windows asks once whether `d3sanctuary.exe` may accept connections. Allow it on private networks only.
+- `--host` and `--join` use the default ports, so they do not go with `--port-base`.
+
 ## Client builds
 
 Play checks the SHA-256 of `Diablo III64.exe` against the builds known to work and refuses any other with

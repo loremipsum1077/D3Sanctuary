@@ -602,13 +602,17 @@ int gateway_main(int argc, Char** argv) {
         else if (arg == "--attributes") options.attributes = value;
         else if (arg == "--actors") options.actors = value;
         else if (arg == "--data-dir" && value.is_absolute()) options.saves = value;
+        else if (arg == "--host") {
+            const auto text = value.u8string();
+            valid = valid && sanctuary::address::private_host(std::string(text.begin(), text.end()), options.host);
+        }
         else if (arg == "--port") valid = valid && port(value, options.port);
         else if (arg == "--server") valid = valid && port(value, options.server);
         else valid = false;
     }
     if (!valid || options.console.empty() || options.pc.empty() || options.attributes.empty()) {
         std::cout << "Usage: d3sanctuary gateway --console TABLE --pc TABLE --attributes FastAttributeDefs.inc "
-                     "[--actors FILE] [--data-dir ABSOLUTE_DIR] [--port 6665] [--server 6666]" << std::endl;
+                     "[--actors FILE] [--data-dir ABSOLUTE_DIR] [--port 6665] [--server 6666] [--host ADDRESS]" << std::endl;
         return 2;
     }
     try {
@@ -634,11 +638,12 @@ int tls_main(int argc, wchar_t** argv) {
                             std::stoi(digits) >= 1 && std::stoi(digits) <= 65535;
         if (arg == "--listen" && number) options.listen = static_cast<uint16_t>(std::stoi(digits));
         else if (arg == "--forward" && number) options.forward = static_cast<uint16_t>(std::stoi(digits));
+        else if (arg == "--host" && sanctuary::address::private_host(digits, options.host)) {}
         else if (arg == "--certdir" && value.is_absolute()) options.certdir = value;
         else valid = false;
     }
     if (!valid || options.certdir.empty()) {
-        std::cout << "Usage: d3sanctuary tls --certdir ABSOLUTE_DIR [--listen 1119] [--forward 11190]" << std::endl;
+        std::cout << "Usage: d3sanctuary tls --certdir ABSOLUTE_DIR [--listen 1119] [--forward 11190] [--host ADDRESS]" << std::endl;
         return 2;
     }
     try {
@@ -695,6 +700,15 @@ int main(int argc, char** argv) {
             else if (arg == "--walk" && !walk) walk = true;
             else if (arg == "--no-client" && options.client) options.client = false, play_flags = true;
             else if (arg == "--any-client" && !options.any_client) options.any_client = true, play_flags = true;
+            else if ((arg == "--host" || arg == "--join") && i + 1 < argc) {
+                const auto text = fs::path(argv[++i]).u8string();
+                std::string& target = arg == "--host" ? options.host : options.join;
+                uint32_t parsed = 0;
+                if (!target.empty() || !sanctuary::address::private_host(std::string(text.begin(), text.end()), parsed))
+                    invalid = true;
+                target.assign(text.begin(), text.end());
+                play_flags = true;
+            }
             else if (arg == "--port-base" && !options.port_base && i + 1 < argc) {
                 const auto value = fs::path(argv[++i]).u8string();
                 play_flags = true;
@@ -751,6 +765,10 @@ int main(int argc, char** argv) {
         }
         // Other ports only make sense without the client, which always uses 1119.
         if (options.port_base && options.client) invalid = true;
+        // Friends need the default ports, and joining needs the client.
+        if ((!options.host.empty() || !options.join.empty()) && options.port_base) invalid = true;
+        if (!options.host.empty() && !options.join.empty()) invalid = true;
+        if (!options.join.empty() && !options.client) invalid = true;
         if (out.command == "simulate" && !invalid && !synthetic && root.empty())
             return walk ? simulate_walk(out) : simulate(out);
         if (invalid || walk || root.empty() || out.command == "unknown" || out.command == "simulate" ||
@@ -762,7 +780,7 @@ int main(int argc, char** argv) {
                              "--data-dir DIR [--json] [--synthetic (start only)]\n"
                              "       d3sanctuary restore --data-dir DIR --backup NAME [--json]\n"
                              "       d3sanctuary play --data-dir DIR [--json] [--no-client [--port-base N]] "
-                             "[--any-client]\n"
+                             "[--any-client] [--host ADDRESS | --join ADDRESS]\n"
                              "       d3sanctuary bugreport|heroes --data-dir DIR [--json]\n"
                              "       d3sanctuary account create|password|rename|delete --data-dir DIR --name NAME "
                              "[--new-name NAME] [--password-stdin] [--json]\n";

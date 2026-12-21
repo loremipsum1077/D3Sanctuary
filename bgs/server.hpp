@@ -18,6 +18,7 @@
 #include "connection.hpp"
 #include "environment.hpp"
 #include "web.hpp"
+#include "../src/play/private_address.hpp"
 #include "../src/storage/accounts.hpp"
 #include <cctype>
 #include <cstdio>
@@ -125,14 +126,15 @@ inline void serve_web(Socket client, Auth& auth) {
     send_all(client, reinterpret_cast<const uint8_t*>(reply.data()), reply.size());
 }
 
-inline Socket listen_on(uint16_t port) {
+// Listen on this computer only, or on one private address of it (host order).
+inline Socket listen_on(uint16_t port, uint32_t address = INADDR_LOOPBACK) {
     Socket listener = socket(AF_INET, SOCK_STREAM, 0);
     if (listener == kInvalid) return kInvalid;
     int yes = 1;
     setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&yes), sizeof(yes));
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // local only
+    addr.sin_addr.s_addr = htonl(address);
     addr.sin_port = htons(port);
     if (bind(listener, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || listen(listener, 8) != 0) {
         close_socket(listener);
@@ -143,6 +145,7 @@ inline Socket listen_on(uint16_t port) {
 
 struct Ports {
     unsigned short web = 40100, game = 6665;
+    uint32_t host = INADDR_LOOPBACK;  // Where friends reach the web page and the gateway.
 };
 
 inline void serve(Socket client, bgs::HeroStore& heroes, Ports ports, Auth& auth) {
@@ -158,6 +161,7 @@ inline void serve(Socket client, bgs::HeroStore& heroes, Ports ports, Auth& auth
     }
     session.web_port = ports.web;
     session.game_port = ports.game;
+    session.host = sanctuary::address::format_ipv4(ports.host);
     session.log = [](const std::string &m) { std::printf("[bgs] %s\n", m.c_str()); };
     // Opt-in body logging for a controlled local capture (set BGS_DUMP=1). Off
     // otherwise, since bodies can contain what a player typed.
@@ -172,7 +176,7 @@ inline void serve(Socket client, bgs::HeroStore& heroes, Ports ports, Auth& auth
     std::printf("[bgs] connection closed\n");
 }
 
-// bgs_server [port] [--web-port N] [--game-port N] [--require-accounts], with
+// bgs_server [port] [--web-port N] [--game-port N] [--host A] [--require-accounts], with
 // D3_DATA_DIR for the saves. The same entry runs as `d3sanctuary login`.
 // --require-accounts makes every login name an account and give its password.
 inline int main_entry(int argc, char **argv) {
@@ -187,11 +191,22 @@ inline int main_entry(int argc, char **argv) {
             auth->required = true;
             continue;
         }
+        // --host A: friends on a private network reach this computer at A. The
+        // web page listens there; the transport stays behind the TLS front.
+        if (arg == "--host") {
+            uint32_t host = 0;
+            if (i + 1 >= argc || !sanctuary::address::private_host(argv[++i], host)) {
+                std::fprintf(stderr, "--host needs a private IPv4 address of this computer\n");
+                return 2;
+            }
+            ports.host = host;
+            continue;
+        }
         unsigned short* target = arg == "--web-port" ? &ports.web : arg == "--game-port" ? &ports.game : nullptr;
         const char* value = target ? (i + 1 < argc ? argv[++i] : "") : argv[i];
         const int number = std::atoi(value);
         if (number < 1 || number > 65535 || (!target && i != 1)) {
-            std::fprintf(stderr, "usage: bgs_server [port] [--web-port N] [--game-port N] [--require-accounts]\n");
+            std::fprintf(stderr, "usage: bgs_server [port] [--web-port N] [--game-port N] [--host A] [--require-accounts]\n");
             return 2;
         }
         *(target ? target : &port) = static_cast<unsigned short>(number);
@@ -235,9 +250,10 @@ inline int main_entry(int argc, char **argv) {
 #endif
 
     // The web page first: the client opens it as soon as it logs on.
-    const Socket web = listen_on(ports.web);
+    const std::string host = sanctuary::address::format_ipv4(ports.host);
+    const Socket web = listen_on(ports.web, ports.host);
     if (web == kInvalid) {
-        std::fprintf(stderr, "could not listen on 127.0.0.1:%u\n", ports.web);
+        std::fprintf(stderr, "could not listen on %s:%u\n", host.c_str(), ports.web);
         return 1;
     }
     Auth& shared = *auth;
@@ -251,7 +267,7 @@ inline int main_entry(int argc, char **argv) {
             }).detach();
         }
     }).detach();
-    std::printf("web page on http://127.0.0.1:%u\n", ports.web);
+    std::printf("web page on http://%s:%u\n", host.c_str(), ports.web);
 
     const Socket listener = listen_on(port);
     if (listener == kInvalid) {

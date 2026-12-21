@@ -1,5 +1,6 @@
 // The gateway with made-up tables, the same checks as tools/test_pc_gateway.py.
 #include "gateway/gateway.hpp"
+#include "play/private_address.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -65,6 +66,16 @@ Table::Message decode(const Table& table, const std::string& framed) {
 }  // namespace
 
 int main() {
+    {  // Only private IPv4 addresses can host friends.
+        using namespace sanctuary::address;
+        uint32_t a = 0;
+        for (const char* ok : {"192.168.1.20", "10.0.0.5", "172.16.0.1", "172.31.255.254", "100.64.0.1", "100.127.3.4"})
+            CHECK(private_host(ok, a) && format_ipv4(a) == ok);
+        for (const char* no : {"127.0.0.1", "8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1", "0.0.0.0", "", "1.2.3",
+                               "1.2.3.4.5", "192.168.01.2", "192.168.1.256", "192.168.1.2 ", "10.0.0.x", "::1",
+                               "us.actual.battle.net"})
+            CHECK(!private_host(no, a));
+    }
     const Table console(table_text(595, 3, {"field\t0\t1\t0\t0\t255\t17\t-1\t0\t0"}), Attributes(kAttributes));
     const Table pc(table_text(560, 7, {}), Attributes(kAttributes, {{"Pet_Owner", {-1, 8}}}));
     auto quiet = [](const std::string&) {};

@@ -23,6 +23,7 @@
 //
 // Usage:
 //   d3-local-launch.exe --server 127.0.0.1 [--exe "<path to Diablo III64.exe>"]
+//   (or --server <private IPv4 of a friend's computer> together with --guard)
 //                       [--guard [<loopback_guard.dll>]]
 //                       [--login-gate]
 //                       [--allow-missing-redirect] [-- <extra client flags>]
@@ -44,6 +45,7 @@
 #include <psapi.h>
 #include <cstdio>
 #include <cstdint>
+#include "../../src/play/private_address.hpp"
 #include <string>
 #include <vector>
 
@@ -169,6 +171,20 @@ static bool host_is_loopback_only(const char *host, bool *any) {
 // and blocks non-loopback connects within the process we launch.
 static void require_loopback_only(const char *server, bool allow_missing,
                                   bool guard_active) {
+    // A friend's computer on a private network: only with the guard, which
+    // then allows that one address besides loopback and nothing else.
+    uint32_t friend_host = 0;
+    if (sanctuary::address::private_host(server, friend_host)) {
+        if (!guard_active) {
+            fprintf(stderr,
+                    "d3-local-launch: --server '%s' is another computer. That "
+                    "needs --guard. Refusing.\n",
+                    server);
+            ExitProcess(2);
+        }
+        return;
+    }
+
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) fail("WSAStartup failed");
 
@@ -432,6 +448,11 @@ int main(int argc, char **argv) {
     }
 
     require_loopback_only(server.c_str(), allow_missing, use_guard);
+    // The guard reads the one other address it may allow from the client's
+    // environment, which the client inherits from here.
+    uint32_t friend_host = 0;
+    SetEnvironmentVariableA("D3_GUARD_HOST",
+                            sanctuary::address::private_host(server, friend_host) ? server.c_str() : nullptr);
 
     std::string cmd = "\"" + exe + "\" -launch" + extra;
     std::vector<char> cmdbuf(cmd.begin(), cmd.end());

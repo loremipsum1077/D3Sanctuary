@@ -633,6 +633,14 @@ class Management(unittest.TestCase):
         self.call("play", "invalid_arguments", 2, "--port-base", "30000")
         self.call("play", "invalid_arguments", 2, "--no-client", "--port-base", "80")
         self.call("start", "invalid_arguments", 2, "--no-client")
+        # Friends join only at a private address, with the default ports.
+        for address in ("8.8.8.8", "127.0.0.1", "us.actual.battle.net", "192.168.1"):
+            self.call("play", "invalid_arguments", 2, "--host", address)
+            self.call("play", "invalid_arguments", 2, "--join", address)
+        self.call("play", "invalid_arguments", 2, "--host", "192.168.1.20", "--join", "192.168.1.21")
+        self.call("play", "invalid_arguments", 2, "--no-client", "--port-base", "30000", "--host", "192.168.1.20")
+        self.call("play", "invalid_arguments", 2, "--no-client", "--join", "192.168.1.20")
+        self.call("heroes", "invalid_arguments", 2, "--host", "192.168.1.20")
         self.play_setup(GameServer=str(self.root / "missing.exe"))
         self.call("play", "program_missing", 3)
         self.assertEqual(self.event["service"], "game")
