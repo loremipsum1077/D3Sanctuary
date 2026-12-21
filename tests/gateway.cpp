@@ -1,5 +1,6 @@
 // The gateway with made-up tables, the same checks as tools/test_pc_gateway.py.
 #include "gateway/gateway.hpp"
+#include "gateway/scores.hpp"
 #include "play/private_address.hpp"
 #include "play/settings.hpp"
 #include <cstdio>
@@ -215,6 +216,31 @@ int main() {
         CHECK(ops.size() == 3 && ops[0].tag == 'e' && ops[1].tag == 'i' && ops[2].tag == 'e');
         const auto replaced = opcodes({1, 2, 3}, {1, 4, 3});
         CHECK(replaced.size() == 3 && replaced[1].tag == 'r');
+    }
+    {  // Rift scores: the inflater reads stored, fixed and dynamic blocks.
+        using sanctuary::gateway::scores::Inflater;
+        const std::string stored("\x78\x01\x01\x06\x00\xf9\xff\x73\x74\x6f\x72\x65\x64\x09\x3c\x02\x92", 17);
+        CHECK(Inflater::zlib(stored) == "stored");
+        const std::string dynamic(
+            "\x78\xda\xed\xc7\xa1\x0d\x00\x30\x08\x00\xb0\x5b\x09\x41\x21\x26\x50\x7c\xcf\x1b\x13\xad\x6b\x54\x4f\xbe"
+            "\x9c\xae\xd8\x0d\x11\x11\x11\x11\x11\xf9\x31\x07\xa4\xa6\xe6\x13", 42);
+        std::string expected;
+        for (int i = 0; i < 3000; ++i) expected += static_cast<char>('a' + (i * i + 3 * i) % 26);
+        CHECK(Inflater::zlib(dynamic) == expected);
+        bool refused = false;
+        try { Inflater::zlib(dynamic, 100); } catch (const std::runtime_error&) { refused = true; }
+        CHECK(refused);
+        // A compressed PostScore: board 30, scope 6, score 123456, timestamp 99, partition 7.
+        const std::string message(
+            "\x0a\x27\x00\x08\x5a\x12\x22\x78\xda\xe3\x90\x13\x60\x93\x60\x54\x74\x78\xc4\xc8\x00\x02\x9a\xc9\x0c\x10"
+            "\x60\xc4\xc4\xc1\xe8\xc0\xce\x41\x81\x2c\x00\x7d\xb4\x07\xfc", 41);
+        const auto posted = sanctuary::gateway::scores::parse(message);
+        CHECK(posted.leaderboard == 30 && posted.scope == 6 && posted.partition == 7);
+        CHECK(posted.score == 123456 && posted.timestamp == 99 && posted.metadata == std::string("\x08\x01", 2));
+        // An uncompressed one is read as it is.
+        const std::string plain("\x0a\x04\x08\x02\x10\x03", 6);
+        const auto simple = sanctuary::gateway::scores::parse(plain);
+        CHECK(simple.leaderboard == 2 && simple.scope == 3);
     }
     if (failures) std::cerr << failures << " checks failed\n";
     else std::cout << "gateway: all checks passed\n";

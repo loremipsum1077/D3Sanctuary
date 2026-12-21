@@ -87,6 +87,16 @@ d3sanctuary play --data-dir DIR --join 192.168.1.20   # each friend, at the host
 - Windows asks once whether `d3sanctuary.exe` may accept connections. Allow it on private networks only.
 - `--host` and `--join` use the default ports, so they do not go with `--port-base`.
 
+### Friends, chat and party invites
+
+The login server keeps the social side for everyone signed in to it, between local accounts only.
+
+- Friends: add a friend by battle tag. A player's battle tag is the account name (letters and digits only) and
+  `#1000` plus the account number, for example `Ann#1001`. Requests wait in `auth.db` until answered, so they also
+  reach a player who is offline. Friends see each other online or offline.
+- Chat: everyone signed in shares the general chat channel. Whispers reach a player who is online.
+- Party invites: invite an online friend to your party from the friends list.
+
 ## Client builds
 
 Play checks the SHA-256 of `Diablo III64.exe` against the builds known to work and refuses any other with
@@ -122,6 +132,13 @@ With `--json`, play writes one JSON object per line while it works, then the ter
 
 A failure ends with a terminal object that names the program in `service`, for example
 `{"code":"service_failed","service":"game",...}`. The log of that program tells why.
+
+## Leaderboards
+
+Leaderboards are kept on this computer. When a Greater Rift or Challenge Rift ends, the game server posts the score
+(console message 527). The PC client has no such message, so the gateway keeps the score in `characters.db`
+(`leaderboard_scores`, the best score for each account, board, scope and partition) and logs a `rift score:` line.
+The login server answers the client's leaderboard requests (list and fetch scores) from that table.
 
 ## Bug reports
 

@@ -7,6 +7,7 @@
 #include <deque>
 #include <mutex>
 #include <vector>
+#include "full_challenge.hpp"
 #include "full_guest.hpp"
 #include "full_heroes.hpp"
 #include "full_link.hpp"
@@ -205,6 +206,8 @@ BOOL PartyGetPlayerAccountAndHero(int32 index, D3::Account::SavedDefinition* acc
 void PartyUpdateCachedRemotePlayerAccountAndHero(int32 index, OnlineService::HeroId,
                                                  const D3::Account::SavedDefinition& account_in,
                                                  const D3::Hero::SavedDefinition& hero_in) {
+    // A Challenge Rift plays a borrowed hero: nothing of it is the player's to keep.
+    if (challenge_loaded()) return;
     std::lock_guard lock(hero_mutex);
     if (index < 0 || index >= kPartySize || !party[index].hero) return;
     Member& member = party[index];

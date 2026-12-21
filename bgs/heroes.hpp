@@ -1,5 +1,6 @@
 #pragma once
 #include "bgs.hpp"
+#include "challenge.hpp"
 #include "game_request.hpp"
 #include "../src/play/settings.hpp"
 #include "../src/storage/storage.hpp"
@@ -53,8 +54,19 @@ public:
     // Leave the game the client asked for to the game server. False without a folder.
     bool save_game_request(const GameRequest& request) const { return bgs::save_game_request(data_dir_, request); }
 
-    // The settings the client reads as well, for the initial login data.
-    std::string synced_vars() const { return sanctuary::settings::client_vars(settings()); }
+    // The settings the client reads as well, for the initial login data, and this
+    // week's Challenge Rift when the data folder has challenge files.
+    std::string synced_vars() const {
+        auto vars = sanctuary::settings::client_vars(settings());
+        const auto week = challenge();
+        vars += vars.empty() ? "" : " ";
+        vars += week ? "ChallengeRift.ChallengeRiftEnabled=1 ChallengeRift.ChallengeNumber=" + std::to_string(week->number)
+                     : std::string("ChallengeRift.ChallengeRiftEnabled=0");
+        return vars;
+    }
+
+    // This week's Challenge Rift from <data>/rift_data, if any (bgs/challenge.hpp).
+    std::optional<challenge::Challenge> challenge() const { return challenge::current(data_dir_); }
 
     // The account that plays when no login named another one.
     int64_t local_account() const { return local_; }

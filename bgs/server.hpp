@@ -148,8 +148,8 @@ struct Ports {
     uint32_t host = INADDR_LOOPBACK;  // Where friends reach the web page and the gateway.
 };
 
-inline void serve(Socket client, bgs::HeroStore& heroes, Ports ports, Auth& auth) {
-    bgs::Session session(&heroes);
+inline void serve(Socket client, bgs::HeroStore& heroes, bgs::Social& social, Ports ports, Auth& auth) {
+    bgs::Session session(&heroes, &social);
     if (auth.accounts) {
         session.redeem = [&auth](const std::string& ticket) { return auth.tickets.redeem(ticket); };
         session.account_name = [&auth](int64_t id) {
@@ -166,13 +166,43 @@ inline void serve(Socket client, bgs::HeroStore& heroes, Ports ports, Auth& auth
     // Opt-in body logging for a controlled local capture (set BGS_DUMP=1). Off
     // otherwise, since bodies can contain what a player typed.
     session.dump_bodies = std::getenv("BGS_DUMP") != nullptr;
+    // Other players' calls for this client (friend requests, chat, invitations)
+    // arrive in its outbox while this thread waits for the client; a second
+    // thread sends them. Each lock is held alone: the session's while it makes
+    // frames, the socket's while it sends.
+    std::mutex session_lock, send_lock;
+    auto send = [&](const std::vector<uint8_t>& bytes) {
+        std::lock_guard<std::mutex> lock(send_lock);
+        return bytes.empty() || send_all(client, bytes.data(), bytes.size());
+    };
+    const auto outbox = session.outbox();
+    std::thread writer([&] {
+        while (outbox->wait()) {
+            std::vector<uint8_t> out;
+            {
+                std::lock_guard<std::mutex> lock(session_lock);
+                out = session.drain();
+            }
+            if (!send(out)) break;
+        }
+    });
     uint8_t buf[8192];
     while (!session.closed()) {
         int n = recv(client, reinterpret_cast<char *>(buf), sizeof(buf), 0);
         if (n <= 0) break;
-        auto out = session.feed(buf, static_cast<size_t>(n));
-        if (!out.empty() && !send_all(client, out.data(), out.size())) break;
+        std::vector<uint8_t> out;
+        {
+            std::lock_guard<std::mutex> lock(session_lock);
+            out = session.feed(buf, static_cast<size_t>(n));
+        }
+        if (!send(out)) break;
     }
+    {
+        std::lock_guard<std::mutex> lock(session_lock);
+        session.close_social();
+    }
+    outbox->stop();
+    writer.join();
     std::printf("[bgs] connection closed\n");
 }
 
@@ -240,6 +270,14 @@ inline int main_entry(int argc, char **argv) {
         return 1;
     }
     bgs::HeroStore& heroes = *store;
+    std::unique_ptr<bgs::Social> social_store;
+    try {
+        social_store = std::make_unique<bgs::Social>(saves_dir);
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "cannot open the saves: %s\n", error.what());
+        return 1;
+    }
+    bgs::Social& social = *social_store;
 
 #ifdef _WIN32
     WSADATA wsa;
@@ -281,8 +319,8 @@ inline int main_entry(int argc, char **argv) {
         Socket client = accept(listener, nullptr, nullptr);
         if (client == kInvalid) continue;
         std::printf("[bgs] client connected\n");
-        std::thread([client, &heroes, ports, &shared] {
-            serve(client, heroes, ports, shared);
+        std::thread([client, &heroes, &social, ports, &shared] {
+            serve(client, heroes, social, ports, shared);
             close_socket(client);
         }).detach();
     }
