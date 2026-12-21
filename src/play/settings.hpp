@@ -160,4 +160,20 @@ inline std::string environment(const Values& values) {
     return out;
 }
 
+// The settings the client reads too, which the login server sends in its initial
+// login data (synced_vars) in the same "Name=value" form. The season is always
+// sent, so the client never keeps a season of its own.
+inline std::string client_vars(const Values& values) {
+    std::string out;
+    for (const char* id : {"season", "seasonState", "darkening"}) {
+        const Setting* setting = find(id);
+        const auto found = values.find(id);
+        if (found == values.end() && std::string(id) == "darkening") continue;
+        if (!out.empty()) out += ' ';
+        out += std::string(setting->game) + "=" +
+               game_value(*setting, found != values.end() ? found->second : setting->fallback);
+    }
+    return out;
+}
+
 }  // namespace sanctuary::settings

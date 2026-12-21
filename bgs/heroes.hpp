@@ -27,21 +27,30 @@ public:
     explicit HeroStore(const std::filesystem::path& data_dir = {})
         : saves_(data_dir), local_(saves_.local_account()), data_dir_(data_dir) {}
 
-    // The running season from the data folder's settings (docs/SETTINGS.md), or
-    // 0 when none is running. The client only offers seasonal heroes during one.
-    uint32_t season() const {
-        if (data_dir_.empty()) return 0;
+    // The data folder's settings (docs/SETTINGS.md). None when there is no folder
+    // or the file cannot be read: the defaults then apply.
+    sanctuary::settings::Values settings() const {
+        if (data_dir_.empty()) return {};
         try {
-            const auto values = sanctuary::settings::load(data_dir_);
-            auto value = [&](const char* id) {
-                const auto found = values.find(id);
-                return found != values.end() ? found->second : sanctuary::settings::find(id)->fallback;
-            };
-            return value("seasonState") == 1 ? static_cast<uint32_t>(value("season")) : 0;
+            return sanctuary::settings::load(data_dir_);
         } catch (const std::exception&) {
-            return 0;
+            return {};
         }
     }
+
+    // The running season, or 0 when none is running. The client only offers
+    // seasonal heroes during one.
+    uint32_t season() const {
+        const auto values = settings();
+        auto value = [&](const char* id) {
+            const auto found = values.find(id);
+            return found != values.end() ? found->second : sanctuary::settings::find(id)->fallback;
+        };
+        return value("seasonState") == 1 ? static_cast<uint32_t>(value("season")) : 0;
+    }
+
+    // The settings the client reads as well, for the initial login data.
+    std::string synced_vars() const { return sanctuary::settings::client_vars(settings()); }
 
     // The account that plays when no login named another one.
     int64_t local_account() const { return local_; }
@@ -141,7 +150,7 @@ private:
         out.varint_field(14, 1); // last_played_quest_step: -1, not started (zigzag)
         out.varint_field(15, 0); // time_played
         // A seasonal hero shows as seasonal while its season matches the account's.
-        if (hero.season && season) out.varint_field(108, season); // season_created
+        if (hero.season && season) out.varint_field(22, season); // season_created (PC numbering)
         return out.take();
     }
 

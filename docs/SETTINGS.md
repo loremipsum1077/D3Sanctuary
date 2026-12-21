@@ -28,7 +28,8 @@ the server sends. Which of them work end to end with the PC client is still bein
 
 ## Seasonal heroes
 
-With `seasonState=1` the login server tells the client which season is running (`season`), so hero creation can
+The login server sends the season settings to the client at login (`synced_vars`). With `seasonState=1` it also
+marks the running season (`season`) on the account, so hero creation can
 offer a seasonal hero. A seasonal hero's game is created as a seasonal game, and seasonal heroes share their own
 account progress (paragon, stash, crafters), apart from non-seasonal heroes, as on Blizzard's servers. Seasonal and
 non-seasonal heroes cannot play in the same game, like hardcore and normal heroes. `D3_SYNTHETIC_SEASONAL=1` makes the

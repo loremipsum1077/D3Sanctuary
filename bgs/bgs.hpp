@@ -453,15 +453,33 @@ inline std::vector<uint8_t> default_banner_configuration() {
 // D3.Account.Digest: the account-level digest InitialLoginData requires. Minimal
 // valid form for a fresh account (version, last-played hero = none, default banner,
 // no flags); the remaining fields are optional.
-// season_id (104) names the running season, so the client offers seasonal heroes.
+// season_id (field 7 on PC) names the running season, so the client offers seasonal heroes.
 inline std::vector<uint8_t> default_account_digest(uint32_t season = 0) {
     ProtoWriter w;
     w.varint_field(1, 1);                                // version (required)
     w.message_field(2, d3_entity_id(0, 0));             // last_played_hero_id (required)
     w.message_field(3, default_banner_configuration()); // banner_configuration (required)
     w.varint_field(4, 0);                                // flags (required)
-    if (season) w.varint_field(104, season);             // season_id
+    if (season) w.varint_field(7, season);               // season_id
     return w.take();
+}
+
+// D3.OnlineService.ContentLicenses { repeated ContentLicense licenses = 1; }, with
+// ContentLicense { id = 1; expire_time = 2; quantity = 3; property_flags = 4; }.
+// Without them the client treats the account as the Starter Edition: seasonal,
+// hardcore and Solo Self Found heroes are locked and an upgrade panel shows.
+// The ids are the game's own content license ids (OnlineService ContentLicenseId):
+// level 60 and 70 caps, Crusader, Acts I-IV, Adventure Mode and Act V, Necromancer.
+inline constexpr uint32_t kContentLicenses[] = {0, 1, 2, 3, 4, 20};
+inline std::vector<uint8_t> full_game_content_licenses() {
+    ProtoWriter list;
+    for (const uint32_t id : kContentLicenses) {
+        ProtoWriter license;
+        license.varint_field(1, id); // id
+        license.varint_field(3, 1);  // quantity
+        list.message_field(1, license.take());
+    }
+    return list.take();
 }
 
 // --- Initial login data push (the hero list the client waits for) ---
@@ -477,7 +495,8 @@ inline std::vector<uint8_t> build_initial_login_notification(const EntityId &acc
                                                              const EntityId &game_account_id,
                                                              uint32_t service_id,
                                                              const std::vector<uint8_t>& hero_digests = {},
-                                                             uint32_t season = 0) {
+                                                             uint32_t season = 0,
+                                                             const std::string& synced_vars = {}) {
     // InitialLoginData has seven REQUIRED fields (proto2); if any is missing the
     // client's parser rejects the whole message and silently stays on the dialog.
     // Empty sub-messages satisfy the ones whose own fields are all optional/repeated.
@@ -489,6 +508,10 @@ inline std::vector<uint8_t> build_initial_login_notification(const EntityId &acc
     login_data.message_field(5, std::vector<uint8_t>{});   // guild_invites (empty InviteInfoList)
     login_data.bytes_field(6, std::vector<uint8_t>{});     // seen_tutorials (empty)
     login_data.string_field(7, "Default");                 // matchmaking_pool
+    login_data.message_field(10, full_game_content_licenses()); // content_licenses
+    // synced_vars: game settings the client takes from the server, "Name=value"
+    // pairs separated by spaces, such as the season number and state.
+    if (!synced_vars.empty()) login_data.string_field(18, synced_vars);
 
     // BnetRID::OnInitialLoginData applies the data only when service_id matches
     // the preceding InitialLoginDataQueuedResponse.
