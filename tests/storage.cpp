@@ -143,6 +143,14 @@ static void heroes() {
         saves.save_progress(hardcore, progress(2), "HARDCORE");
         CHECK(saves.account_save(account + 1, true) == "HARDCORE");
         CHECK(saves.account_save(account, false) == "NORMAL2");
+        // Seasonal heroes keep their own account progress.
+        Hero seasonal_hero = hero(account + 1, "Leah");
+        seasonal_hero.seasonal = true;
+        const auto seasonal = saves.create_hero(seasonal_hero);
+        saves.save_progress(seasonal, progress(1), "SEASON");
+        CHECK(saves.account_save(account + 1, false, true) == "SEASON");
+        CHECK(saves.account_save(account + 1, false).empty());
+        CHECK(saves.account_save(account + 1, true) == "HARDCORE");
     }
     {
         // An interrupted write leaves nothing behind.

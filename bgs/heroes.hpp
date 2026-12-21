@@ -1,5 +1,6 @@
 #pragma once
 #include "bgs.hpp"
+#include "../src/play/settings.hpp"
 #include "../src/storage/storage.hpp"
 #include <cstdint>
 #include <filesystem>
@@ -24,7 +25,23 @@ struct Hero {
 class HeroStore {
 public:
     explicit HeroStore(const std::filesystem::path& data_dir = {})
-        : saves_(data_dir), local_(saves_.local_account()) {}
+        : saves_(data_dir), local_(saves_.local_account()), data_dir_(data_dir) {}
+
+    // The running season from the data folder's settings (docs/SETTINGS.md), or
+    // 0 when none is running. The client only offers seasonal heroes during one.
+    uint32_t season() const {
+        if (data_dir_.empty()) return 0;
+        try {
+            const auto values = sanctuary::settings::load(data_dir_);
+            auto value = [&](const char* id) {
+                const auto found = values.find(id);
+                return found != values.end() ? found->second : sanctuary::settings::find(id)->fallback;
+            };
+            return value("seasonState") == 1 ? static_cast<uint32_t>(value("season")) : 0;
+        } catch (const std::exception&) {
+            return 0;
+        }
+    }
 
     // The account that plays when no login named another one.
     int64_t local_account() const { return local_; }
@@ -72,7 +89,7 @@ public:
         ProtoWriter out;
         for (const auto& stored : saves_.heroes(account ? account : local_, true)) {
             auto saved = saved_digest(stored.progress);
-            out.message_field(1, saved.empty() ? digest(to_hero(stored)) : saved);
+            out.message_field(1, saved.empty() ? digest(to_hero(stored), season()) : saved);
         }
         return out.take();
     }
@@ -108,7 +125,7 @@ private:
         return {};
     }
 
-    static std::vector<uint8_t> digest(const Hero& hero) {
+    static std::vector<uint8_t> digest(const Hero& hero, uint32_t season) {
         ProtoWriter out;
         out.varint_field(1, 1); // version
         out.message_field(2, d3_entity_id(0, hero.id));
@@ -123,11 +140,14 @@ private:
         out.fixed32_field(13, 87700); // last_played_quest: Act I opening quest
         out.varint_field(14, 1); // last_played_quest_step: -1, not started (zigzag)
         out.varint_field(15, 0); // time_played
+        // A seasonal hero shows as seasonal while its season matches the account's.
+        if (hero.season && season) out.varint_field(108, season); // season_created
         return out.take();
     }
 
     sanctuary::storage::Saves saves_;
     int64_t local_;
+    std::filesystem::path data_dir_;
 };
 
 } // namespace bgs

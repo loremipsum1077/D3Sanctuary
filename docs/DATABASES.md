@@ -29,7 +29,7 @@ reads the player's own copy instead.
   as written. The other columns (name, class, flags, level, times) are copies for hero lists and tools.
   `level` is read from the digest inside `progress` on every save.
 - `account_saves`: the saved account definition for an account, separately for normal (`hardcore = 0`)
-  and hardcore heroes. The game server writes it in the same transaction as the hero, so a crash can
+  and hardcore heroes, and for seasonal (`seasonal = 1`) and non-seasonal ones. The game server writes it in the same transaction as the hero, so a crash can
   never keep one without the other.
 - `updates`: which SQL files have run, below.
 

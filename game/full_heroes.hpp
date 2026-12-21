@@ -8,7 +8,7 @@ struct StoredHero {
     uint64_t id = 0;
     std::string name;
     uint32_t type = 0;
-    bool hardcore = false, female = false;
+    bool hardcore = false, female = false, seasonal = false;
     std::string progress, account;  // Saved definitions. Empty until the first save.
 };
 

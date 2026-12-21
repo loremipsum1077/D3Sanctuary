@@ -458,7 +458,8 @@ private:
                                       /*OnNotificationReceived*/ 1, server_token_,
                                       build_initial_login_notification(account_id, game_account_id,
                                                                        kInitialLoginServiceId,
-                                                                       heroes_->digest_list(account()))));
+                                                                       heroes_->digest_list(account()),
+                                                                       heroes_->season())));
         server_token_ += 2;
         return notif;
     }

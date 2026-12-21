@@ -453,12 +453,14 @@ inline std::vector<uint8_t> default_banner_configuration() {
 // D3.Account.Digest: the account-level digest InitialLoginData requires. Minimal
 // valid form for a fresh account (version, last-played hero = none, default banner,
 // no flags); the remaining fields are optional.
-inline std::vector<uint8_t> default_account_digest() {
+// season_id (104) names the running season, so the client offers seasonal heroes.
+inline std::vector<uint8_t> default_account_digest(uint32_t season = 0) {
     ProtoWriter w;
     w.varint_field(1, 1);                                // version (required)
     w.message_field(2, d3_entity_id(0, 0));             // last_played_hero_id (required)
     w.message_field(3, default_banner_configuration()); // banner_configuration (required)
     w.varint_field(4, 0);                                // flags (required)
+    if (season) w.varint_field(104, season);             // season_id
     return w.take();
 }
 
@@ -474,14 +476,15 @@ inline std::vector<uint8_t> default_account_digest() {
 inline std::vector<uint8_t> build_initial_login_notification(const EntityId &account_id,
                                                              const EntityId &game_account_id,
                                                              uint32_t service_id,
-                                                             const std::vector<uint8_t>& hero_digests = {}) {
+                                                             const std::vector<uint8_t>& hero_digests = {},
+                                                             uint32_t season = 0) {
     // InitialLoginData has seven REQUIRED fields (proto2); if any is missing the
     // client's parser rejects the whole message and silently stays on the dialog.
     // Empty sub-messages satisfy the ones whose own fields are all optional/repeated.
     ProtoWriter login_data;
     login_data.message_field(1, std::vector<uint8_t>{});   // game_account_settings (all optional)
     login_data.message_field(2, hero_digests); // HeroDigestListResponse
-    login_data.message_field(3, default_account_digest()); // account_digest (has required fields)
+    login_data.message_field(3, default_account_digest(season)); // account_digest (has required fields)
     login_data.message_field(4, std::vector<uint8_t>{});   // guilds (empty GuildInfoList)
     login_data.message_field(5, std::vector<uint8_t>{});   // guild_invites (empty InviteInfoList)
     login_data.bytes_field(6, std::vector<uint8_t>{});     // seen_tutorials (empty)

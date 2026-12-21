@@ -9,6 +9,7 @@
 #include "../src/storage/accounts.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <cstdint>
 #include <filesystem>
 #include <random>
@@ -643,6 +644,16 @@ int main() {
         CHECK(text().find("Aldric") == std::string::npos);
         HeroStore(root).saves().save_progress(1, "\x12\x7f", "ACCOUNT");
         CHECK(text().find("Aldric") != std::string::npos);
+        // A season runs only when the settings say so.
+        CHECK(HeroStore(root).season() == 0);
+        {
+            std::ofstream(root / "settings.json") << "{\"Schema\":1,\"Values\":{\"season\":30,\"seasonState\":1}}";
+        }
+        CHECK(HeroStore(root).season() == 30);
+        {
+            std::ofstream(root / "settings.json") << "{\"Schema\":1,\"Values\":{\"season\":30,\"seasonState\":2}}";
+        }
+        CHECK(HeroStore(root).season() == 0);
         std::filesystem::remove_all(root);
     }
 

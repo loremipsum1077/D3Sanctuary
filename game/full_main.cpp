@@ -24,6 +24,7 @@
 #include "X/Server/SGameManager.h"
 #include "X/Sigma/Sigma.h"
 #include "X/Sigma/DataStructures/XVar.h"
+#include "X/Common/OnlineService/OnlineService.h"
 #include "full_files.hpp"
 #include "full_guest.hpp"
 #include "full_heroes.hpp"
@@ -276,6 +277,9 @@ bool start_game(SGameID& game, uint32 seed, uint32 ticks) {
     params.dwMaxGameTime = static_cast<uint32>(-1);
     strcpy_s(params.szGameName, "Sanctuary");
     if (hero_is_hardcore()) params.dwCreationFlags |= 1 << GAMECREATEPARAM_HARDCORE;
+    if (hero_is_seasonal()) params.dwCreationFlags |= 1 << GAMECREATEPARAM_SEASON;
+    std::printf("game mode: hardcore=%d seasonal=%d season=%u\n", hero_is_hardcore() ? 1 : 0,
+                hero_is_seasonal() ? 1 : 0, OnlineService::GetSeasonNum());
     sgtAppGlobals.nGameParts = params.nGameParts;  // Otherwise the server refuses to send anything.
     {
         // The application's own server thread updates games. Hold its lock, as

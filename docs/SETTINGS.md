@@ -24,5 +24,12 @@ d3sanctuary settings --data-dir DIR --reset all
 
 The buffs reach each player as the game's own community buff, on the server, so the unmodified PC client shows what
 the server sends. Which of them work end to end with the PC client is still being checked; see
-[status](status/README.md). Seasonal heroes need more: the login server must offer the seasonal choice when creating
-a hero, and a seasonal hero's game must be created as seasonal. That is the next step.
+[status](status/README.md).
+
+## Seasonal heroes
+
+With `seasonState=1` the login server tells the client which season is running (`season`), so hero creation can
+offer a seasonal hero. A seasonal hero's game is created as a seasonal game, and seasonal heroes share their own
+account progress (paragon, stash, crafters), apart from non-seasonal heroes, as on Blizzard's servers. Seasonal and
+non-seasonal heroes cannot play in the same game, like hardcore and normal heroes. `D3_SYNTHETIC_SEASONAL=1` makes the
+game server's synthetic check heroes seasonal, to check a seasonal game without a client.
