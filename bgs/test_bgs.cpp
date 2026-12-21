@@ -670,10 +670,12 @@ int main() {
         CHECK(text().find("Aldric") != std::string::npos);
         // A season runs only when the settings say so.
         CHECK(HeroStore(root).season() == 0);
+        CHECK(HeroStore(root).synced_vars() == "OnlineService.Season.Num=1 OnlineService.Season.State=0");
         {
             std::ofstream(root / "settings.json") << "{\"Schema\":1,\"Values\":{\"season\":30,\"seasonState\":1}}";
         }
         CHECK(HeroStore(root).season() == 30);
+        CHECK(HeroStore(root).synced_vars() == "OnlineService.Season.Num=30 OnlineService.Season.State=1");
         {
             std::ofstream(root / "settings.json") << "{\"Schema\":1,\"Values\":{\"season\":30,\"seasonState\":2}}";
         }
