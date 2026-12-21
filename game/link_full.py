@@ -66,7 +66,7 @@ def fingerprint(src, flags, scratch):
             if path.suffix in (".h", ".inc", ".hpp", ".inl") and path.is_file():
                 stat = path.stat()
                 digest.update(f"{path.relative_to(src)}:{stat.st_mtime_ns}:{stat.st_size}\n".encode())
-    for path in sorted(scratch.glob("overlay_*")) + sorted((HERE / "desktop").rglob("*")):
+    for path in sorted(scratch.glob("overlay_*")) + sorted((HERE / "desktop").rglob("*")) + sorted(HERE.glob("*.inc")):
         if path.is_file():
             digest.update(path.name.encode() + path.read_bytes())
     return digest.hexdigest()

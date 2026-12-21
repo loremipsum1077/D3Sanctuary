@@ -80,14 +80,15 @@ PORTS = ("LuaScript/ScriptEventParams.cpp", "LuaScript/LuaScriptInterface_wrap.c
 
 
 def desktop_flags(src, scratch, simde, port, *, offline=False, whole=False):
-    roots = []
+    # A later change to the same unit builds on the earlier one (read_overlay).
+    overlays = {}
 
     def overlay_file(relative, data):
-        original = src / relative
-        copy = Path(scratch) / f"overlay_{len(roots)}_{original.name}"
-        copy.write_bytes(data)
-        roots.append({"type": "file", "name": original.as_posix(),
-                      "external-contents": copy.as_posix()})
+        overlays[relative] = data
+
+    def read_overlay(relative):
+        data = overlays.get(relative)
+        return data.decode("utf-8") if data is not None else (src / relative).read_text(encoding="utf-8")
 
     for relative, (old, new) in EDITS.items():
         original = src / relative
@@ -191,6 +192,16 @@ def desktop_flags(src, scratch, simde, port, *, offline=False, whole=False):
         for unit in PORTS:
             relative = "X/Server/" + unit
             overlay_file(relative, adapt_source(unit, (src / relative).read_text(encoding="utf-8")).encode())
+    if whole:
+        # Server rules (game/full_rules.cpp) for the full server.
+        from rules_overlay import apply_rules
+        apply_rules(read_overlay, lambda relative, text: overlay_file(relative, text.encode("utf-8")))
+    roots = []
+    for index, (relative, data) in enumerate(overlays.items()):
+        original = src / relative
+        copy = Path(scratch) / f"overlay_{index}_{original.name}"
+        copy.write_bytes(data)
+        roots.append({"type": "file", "name": original.as_posix(), "external-contents": copy.as_posix()})
     overlay = Path(scratch) / "desktop.json"
     overlay.write_text(json.dumps({"version": 0, "case-sensitive": False,
                                   "use-external-names": False, "roots": roots}), encoding="utf-8")

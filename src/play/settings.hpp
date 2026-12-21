@@ -68,6 +68,16 @@ inline const Setting kSettings[] = {
     {"darkAlchemy", "Perk.CommunityEventDarkAlchemy", Kind::Toggle, 1, 0, 1, "theme", "Dark alchemy"},
     {"paragonCap", "Perk.CommunityEventParagonCap", Kind::Toggle, 0, 0, 1, "theme", "Paragon cap"},
     {"nestedRifts", "Perk.CommunityEventNestingPortals", Kind::Toggle, 1, 0, 1, "theme", "Nesting portals"},
+    // Server rules: our own settings, not the game's. The game server defines them
+    // (game/full_rules.cpp) and the rule changes in game/rules_overlay.py read them.
+    {"experienceRate", "Sanctuary.ExperienceRate", Kind::Percent, 100, 0, 10000, "rules",
+     "Experience rate (%): 0 turns experience off"},
+    {"legendaryDropRate", "Sanctuary.LegendaryDropRate", Kind::Percent, 100, 0, 10000, "rules",
+     "Legendary and set item drop rate (%)"},
+    {"itemDropRate", "Sanctuary.ItemDropRate", Kind::Percent, 100, 0, 10000, "rules",
+     "Other drop rate (%): items, gold and potions from monsters and chests"},
+    {"allFollowers", "Sanctuary.AllFollowers", Kind::Toggle, 0, 0, 1, "followers",
+     "All followers at once: the Templar, Scoundrel and Enchantress you have met come out together"},
 };
 
 inline const Setting* find(const std::string& id) {
