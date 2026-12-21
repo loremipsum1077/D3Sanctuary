@@ -1146,6 +1146,77 @@ int main() {
             const auto* added = find(joined, service_hash::kChannelSubscriber, 2);
             CHECK(added && added->header.object_id && *added->header.object_id == 21);
 
+            // Ann starts a game: Bob, in her party and not playing, is sent into it.
+            auto start_game = [&](Session& session) {
+                ProtoWriter blob; blob.bytes_field(5, std::vector<uint8_t>{'P', 'A', 'R', 'M'});
+                ProtoWriter attr; attr.string_field(1, "GameCreateParams"); attr.message_field(2, blob.take());
+                ProtoWriter creation; creation.message_field(1, attr.take());
+                ProtoWriter options; options.message_field(2, creation.take());
+                ProtoWriter queue; queue.message_field(1, options.take());
+                return call(session, service_hash::kGameRequest, 1, queue.take());
+            };
+            auto member_game = [&](Session& session, int64_t who, uint64_t object, bool playing) {
+                ProtoWriter id; if (playing) id.varint_field(1, 1);
+                ProtoWriter value; value.bytes_field(7, id.take());
+                ProtoWriter attr; attr.string_field(1, "D3.PartyMember.GameId"); attr.message_field(2, value.take());
+                ProtoWriter state; state.message_field(1, attr.take());
+                ProtoWriter identity; identity.message_field(2, make_game_account_id(static_cast<uint64_t>(who)).serialize());
+                ProtoWriter member; member.message_field(1, identity.take()); member.message_field(2, state.take());
+                ProtoWriter update; update.message_field(2, member.take());
+                call(session, service_hash::kChannel, 5, update.take(), object);
+            };
+            uint64_t bob_party = 0;
+            if (!in_party.empty()) {
+                ProtoReader reply(in_party[0].body);
+                while (!reply.done()) {
+                    WireType type;
+                    if (reply.tag(type) == 1 && type == WireType::Varint) bob_party = reply.varint();
+                    else reply.skip(type);
+                }
+            }
+            CHECK(find(start_game(*a), service_hash::kGameRequestListener, 5));
+            member_game(*a, ann, 1, true);
+            {
+                const auto followed = pushes(*b);
+                const auto* go = find(followed, service_hash::kGameRequestListener, 5);
+                CHECK(go && contains(go->body, "PARM") && contains(go->body, "SGameId"));
+            }
+            // Bob in the game too: starting again leaves him be.
+            member_game(*b, bob, bob_party, true);
+            pushes(*b);
+            start_game(*a);
+            {
+                const auto stayed = pushes(*b);
+                CHECK(!find(stayed, service_hash::kGameRequestListener, 5));
+            }
+            // Bob leaves the game and the party, then joins again while Ann plays: he follows her in.
+            member_game(*b, bob, bob_party, false);
+            ProtoWriter leave; leave.message_field(2, make_game_account_id(static_cast<uint64_t>(bob)).serialize());
+            call(*b, service_hash::kChannel, 2, leave.take(), bob_party);
+            pushes(*a);
+            pushes(*b);
+            {
+                ProtoWriter channel_params2;
+                channel_params2.message_field(1, Session::party_channel_entity(ann).serialize());
+                channel_params2.varint_field(4, 1);
+                ProtoWriter party_params2; party_params2.message_field(105, channel_params2.take());
+                ProtoWriter party_invite2;
+                party_invite2.message_field(2, make_game_account_id(static_cast<uint64_t>(bob)).serialize());
+                party_invite2.message_field(3, party_params2.take());
+                call(*a, service_hash::kChannelInvitation, 3, party_invite2.take());
+            }
+            {
+                const auto again = pushes(*b);
+                const auto* offer2 = find(again, service_hash::kChannelInvitationNotify, 1);
+                CHECK(offer2 != nullptr);
+                ProtoWriter take2;
+                take2.fixed64_field(3, offer2 ? field_fixed64(field_bytes(offer2->body, 1), 1) : 0);
+                take2.varint_field(4, 13);
+                const auto rejoined = call(*b, service_hash::kChannelInvitation, 4, take2.take());
+                const auto late = pushes(*b);
+                CHECK(find(rejoined, service_hash::kGameRequestListener, 5) || find(late, service_hash::kGameRequestListener, 5));
+            }
+
             // Presence: Bob sees Ann online, then offline when she leaves.
             ProtoWriter watch;
             watch.message_field(2, make_account_id(static_cast<uint64_t>(ann)).serialize());

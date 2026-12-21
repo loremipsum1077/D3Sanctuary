@@ -75,6 +75,9 @@ public:
     struct Channel {
         std::vector<uint8_t> state;  // ChannelState as the client last set it.
         std::vector<Member> members;
+        // GameCreateParams of the game a party member last started, so the others can follow.
+        std::vector<uint8_t> game_params;
+        int64_t game_starter = 0;
     };
     struct PartyInvitation {
         uint64_t id = 0;
@@ -96,8 +99,17 @@ public:
     }
     void detach(int64_t account, const Outbox* outbox) {
         auto found = online_.find(account);
-        if (found != online_.end() && found->second.outbox.get() == outbox) online_.erase(found);
+        if (found != online_.end() && found->second.outbox.get() == outbox) {
+            online_.erase(found);
+            in_game_.erase(account);
+        }
     }
+    // Whether the player's client says it is in a game (party member state D3.PartyMember.GameId).
+    void set_in_game(int64_t account, bool in_game) {
+        if (in_game) in_game_.insert(account);
+        else in_game_.erase(account);
+    }
+    bool in_game(int64_t account) const { return in_game_.count(account) != 0; }
     bool online(int64_t account) const { return online_.count(account) != 0; }
     std::optional<std::string> battle_tag(int64_t account) const {
         auto found = online_.find(account);
@@ -198,6 +210,7 @@ private:
     sanctuary::storage::Friends friends_;
     std::mutex mutex_;
     std::map<int64_t, Online> online_;
+    std::set<int64_t> in_game_;
     std::map<std::vector<uint8_t>, std::map<std::string, std::vector<uint8_t>>> presence_;
     std::map<ListenerKey, std::vector<uint8_t>> listeners_;
     std::map<int64_t, Channel> channels_;
