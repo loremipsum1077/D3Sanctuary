@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <initializer_list>
 #include <map>
 #include <string>
@@ -265,6 +266,54 @@ bool visit_together(SGameID game) {
 }
 
 // Create a game and wait until its starting world runs.
+// The game the client asked for, which the login server leaves in the data folder
+// (bgs/game_request.hpp): Campaign or Adventure Mode, act, quest and difficulty.
+struct GameRequest {
+    long long act = ACT_1, quest = -1, step = -1, handicap = 0, monster_level = -1, resume_hero = 0;
+};
+std::string request_folder;
+
+bool read_request(GameRequest& request) {
+    if (request_folder.empty()) return false;
+    std::ifstream in(request_folder + "/game-request.txt");
+    if (!in) return false;
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        const std::string name = line.substr(0, equals);
+        const long long value = std::atoll(line.c_str() + equals + 1);
+        if (name == "act") request.act = value;
+        else if (name == "quest") request.quest = value;
+        else if (name == "step") request.step = value;
+        else if (name == "handicap") request.handicap = value;
+        else if (name == "monster_level") request.monster_level = value;
+        else if (name == "resume_hero") request.resume_hero = value;
+    }
+    return true;
+}
+
+// Apply the request where it names something the game knows; anything else keeps
+// the default, a Campaign game that resumes the hero's save.
+void apply_request(GameParams& params) {
+    GameRequest request;
+    if (!read_request(request)) return;
+    const bool campaign_act = request.act >= ACT_1 && request.act <= ACT_MAX_CAMPAIGN && request.act % 100 == 0;
+    if (campaign_act || request.act == ACT_OPEN_WORLD) params.eAct = static_cast<Act>(request.act);
+    if (request.handicap >= 0 && request.handicap <= 32) params.nHandicapLevel = static_cast<int32>(request.handicap);
+    if (request.monster_level >= 1 && request.monster_level <= 200)
+        params.nMonsterLevel = static_cast<int32>(request.monster_level);
+    // Resuming a save puts the hero back at its last campaign quest, which would turn
+    // an Adventure Mode game into a campaign one. The client names the hero to resume.
+    params.bResumeFromSave = params.eAct != ACT_OPEN_WORLD && request.resume_hero != 0 ? TRUE : FALSE;
+    if (params.eAct != ACT_OPEN_WORLD && request.quest != -1) {
+        params.snoInitialQuest = static_cast<SNO>(request.quest);
+        params.nInitialQuestStepUID = static_cast<int32>(request.step);
+    }
+    std::printf("game request: act=%d quest=%d step=%d handicap=%d monster_level=%d\n", params.eAct,
+                params.snoInitialQuest, params.nInitialQuestStepUID, params.nHandicapLevel, params.nMonsterLevel);
+}
+
 bool start_game(SGameID& game, uint32 seed, uint32 ticks) {
     stage("SGameInitializeGame");
     GameParams params;
@@ -278,6 +327,7 @@ bool start_game(SGameID& game, uint32 seed, uint32 ticks) {
     strcpy_s(params.szGameName, "Sanctuary");
     if (hero_is_hardcore()) params.dwCreationFlags |= 1 << GAMECREATEPARAM_HARDCORE;
     if (hero_is_seasonal()) params.dwCreationFlags |= 1 << GAMECREATEPARAM_SEASON;
+    apply_request(params);
     std::printf("game mode: hardcore=%d seasonal=%d season=%u\n", hero_is_hardcore() ? 1 : 0,
                 hero_is_seasonal() ? 1 : 0, OnlineService::GetSeasonNum());
     sgtAppGlobals.nGameParts = params.nGameParts;  // Otherwise the server refuses to send anything.
@@ -477,7 +527,8 @@ bool boot(uint32 ticks) {
     SNetworkStart();
     if (!SNetworkIsRunning()) return fail("listener did not start");
     const int port = std::atoi(environment("D3_SERVE_PORT").c_str());
-    if (port) return serve(port, environment("D3_DATA_DIR"));
+    request_folder = environment("D3_DATA_DIR");
+    if (port) return serve(port, request_folder);
     SGameID game;
     if (!start_game(game, 1, ticks)) return false;
     // Alternate between a requested logout and a lost connection.

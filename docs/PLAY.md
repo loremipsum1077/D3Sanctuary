@@ -54,6 +54,13 @@ output in `logs/<UTC time>/<id>.log`. The ten newest runs are kept. Play checks 
 job object, so they all end if `d3sanctuary` ends. When the client closes, play waits five seconds for the game server
 to save, then stops the programs in reverse order. `d3sanctuary stop` stops the client and the programs the same way.
 
+## The game you start
+
+When the client starts a game, the login server writes what it asked for (Campaign or Adventure Mode, the act and
+quest, the difficulty) to `game-request.txt` in the data folder, and the game server creates the game from it. The
+game log shows it as `game request: act=... handicap=...`; act 3000 is Adventure Mode. In a shared game, the first
+player's choice counts.
+
 ## Playing with friends
 
 Up to four players share one game. The host's computer runs every server; each friend runs only the guarded client.
