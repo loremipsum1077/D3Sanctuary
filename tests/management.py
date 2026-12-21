@@ -670,6 +670,23 @@ class Management(unittest.TestCase):
         self.call("play", "program_missing", 3)
         self.assertEqual(self.event["service"], "game")
 
+    def test_play_join_setup(self):
+        # Joining needs no game data and no NSDiablo3Decomp checkout. The launcher
+        # may come from the bin folder of a release package.
+        self.play_setup()
+        config = json.loads((self.root / "play.json").read_text(encoding="utf-8"))
+        for key in ("GameData", "Decomp", "GameServer", "Launcher"):
+            del config[key]
+        (self.root / "play.json").write_text(json.dumps(config), encoding="utf-8")
+        self.call("play", "play_config_invalid", 3)
+        self.call("play", "program_missing", 3, "--join", "192.168.1.20")
+        self.assertEqual(self.event["service"], "launcher")
+        launcher = self.root / "checkout" / "bin" / ("d3-local-launch" + (".exe" if sys.platform == "win32" else ""))
+        launcher.parent.mkdir()
+        launcher.write_bytes(b"stand-in")
+        events = self.lines(self.play("--join", "192.168.1.20"))
+        self.assertEqual(events[-1]["code"], "client_unsupported")
+
     def test_play_unknown_client(self):
         self.play_setup()
         process = self.play("--no-client", "--port-base", str(self.free_base()))

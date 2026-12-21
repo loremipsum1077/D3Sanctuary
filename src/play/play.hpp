@@ -81,7 +81,8 @@ inline fs::path exe(fs::path path) {
 }
 
 // play.json in the data folder, schema 1. Paths are absolute.
-inline Config read_config(const fs::path& root) {
+// Joining a friend needs only the client and the launcher.
+inline Config read_config(const fs::path& root, bool joining = false) {
     const auto file = root / "play.json";
     if (!fs::is_regular_file(file)) throw Failure("play_unconfigured", 3);
     std::string bytes;
@@ -107,8 +108,8 @@ inline Config read_config(const fs::path& root) {
     Config config;
     config.checkout = path("Checkout", true);
     config.client = path("Client", true);
-    config.game_data = path("GameData", true);
-    config.decomp = path("Decomp", true);
+    config.game_data = path("GameData", !joining);
+    config.decomp = path("Decomp", !joining);
     if (json.has("Python")) {
         try {
             config.python = fs::u8path(json.text("Python"));
@@ -127,7 +128,8 @@ inline Config read_config(const fs::path& root) {
     config.launcher = path("Launcher", false);
     if (config.launcher.empty())
         config.launcher = first({exe(c / "build/local-launch/Release/d3-local-launch"),
-                                 exe(c / "build/local-launch/d3-local-launch")});
+                                 exe(c / "build/local-launch/d3-local-launch"),
+                                 exe(c / "bin/d3-local-launch")});  // A release package.
     return config;
 }
 
@@ -217,7 +219,7 @@ private:
 
     Result start_all() {
         step("check", "Checking the setup");
-        config_ = read_config(options_.root);
+        config_ = read_config(options_.root, !options_.join.empty());
         if (!options_.join.empty()) return join_friend();
         check();
         logs_ = new_log_folder(options_.root);

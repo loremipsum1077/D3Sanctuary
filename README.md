@@ -15,13 +15,15 @@ D3Sanctuary is a local Diablo III game server for the Windows retail PC client (
 
 ## How to play?
 
-**We highly recommend the use of [D3TownPortal](https://github.com/loremipsum1077/D3TownPortal) to set up the server.** TownPortal installs the native server, finds your PC and console games, configures data sources and packs, and keeps workspaces and backups. A one-click **Play** button is still being built.
+**We highly recommend the use of [D3TownPortal](https://github.com/loremipsum1077/D3TownPortal) to set up the server.** TownPortal installs the native server, finds your PC and console games, configures data sources and packs, keeps workspaces and backups, and has a **Play** button.
 
-Until then, build the programs and run `d3sanctuary play`, which starts the servers and the guarded client and stops them when the client closes ([play](docs/PLAY.md)). You need:
+Play needs the game server, which you build once from your own copies. Unpack a [release package](docs/RELEASES.md) beside your NSDiablo3Decomp checkout, run `Build-GameServer.cmd` and choose the folder on the Play page. Without TownPortal, `d3sanctuary play` starts the servers and the guarded client and stops them when the client closes ([play](docs/PLAY.md)). You need:
 
 - your own Windows PC installation of Diablo III 2.8.0.99920 from Battle.net,
 - your own Nintendo Switch 2.7.7 copy, prepared for [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp), for the game logic and data,
-- the [local login services](bgs/README.md) and the guarded launcher in `tools/d3-local-launch`, which keeps the client on loopback.
+- Visual Studio 2022 with the C++, Clang and CMake tools, and Python 3.10 or newer, to build the game server.
+
+A friend who only joins your game needs the PC client, TownPortal and the release package, and builds nothing.
 
 ## What works
 

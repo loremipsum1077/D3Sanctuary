@@ -37,7 +37,8 @@ this tree.
    downloads.
 6. **More than one player.** Local accounts at login, one game server process per game, then two clients in one
    party.
-7. **Releases.** Packages with the native servers and SHA-256 sums, nothing from the game.
+7. **Releases.** Packages with the native servers and SHA-256 sums, nothing from the game. *The pipeline is ready ([releases](RELEASES.md)). The game
+   server stays a separate program that each player builds.*
 
 ## Client compatibility
 

@@ -6,9 +6,10 @@ will drive it through the JSON events below.
 
 ## Setup
 
-Build the programs from your own copies first ([PC compatibility](PC-COMPATIBILITY.md#playing-with-the-pc-client)):
-the full-link game server (`game/link_server.py ... --full`) and the guarded launcher
-(`tools/d3-local-launch`). Then write `play.json` in the data folder. Every path is absolute.
+With a [release package](RELEASES.md), run `Build-GameServer.cmd` once; the launcher is in its `bin` folder. From a
+clone, build both programs first ([PC compatibility](PC-COMPATIBILITY.md#playing-with-the-pc-client)): the full-link
+game server (`game/link_server.py ... --full`) and the guarded launcher (`tools/d3-local-launch`). Then write
+`play.json` in the data folder. Every path is absolute.
 
 ```json
 {
@@ -22,12 +23,12 @@ the full-link game server (`game/link_server.py ... --full`) and the guarded lau
 
 | Key | Meaning |
 |---|---|
-| Checkout | This repository. The Python tools are run from here. |
+| Checkout | This repository, or the folder of an unpacked release package. The Python tools are run from here. |
 | Client | The unmodified `Diablo III64.exe`. Its folder (or the folder above `x64`) is passed to the gateway. |
 | GameData | The Switch game data folder that the game server reads. |
 | Decomp | The NSDiablo3Decomp checkout, for the attribute table the gateway reads. |
 | Python | Optional, default `python`. |
-| GameServer, Launcher | Optional. By default `build/desktop/full/d3_full_server.exe` and `build/local-launch/Release/d3-local-launch.exe` under Checkout. |
+| GameServer, Launcher | Optional. By default `build/desktop/full/d3_full_server.exe` and `build/local-launch/Release/d3-local-launch.exe` under Checkout, or `bin/d3-local-launch.exe` in a release package. |
 
 The first run makes the message tables and the PC actor list in `generated/` from your own game server and client,
 which takes a few minutes. They are made again when either program changes.
@@ -83,7 +84,7 @@ d3sanctuary play --data-dir DIR --join 192.168.1.20   # each friend, at the host
 - `--join` starts only the guarded client. The guard then resolves `*.battle.net` to the host's address and allows
   connections to loopback and that one address, nothing else; the real service never uses those ranges.
   The friend needs the same client build, the launcher and `play.json` with `Client` and `Launcher`
-  (the other keys are not used when joining).
+  or `Checkout` (the other keys may be left out). A release package holds the launcher, so a friend builds nothing.
 - Windows asks once whether `d3sanctuary.exe` may accept connections. Allow it on private networks only.
 - `--host` and `--join` use the default ports, so they do not go with `--port-base`.
 
