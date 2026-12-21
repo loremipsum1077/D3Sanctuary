@@ -4,11 +4,11 @@
 
 - Gold and magic item drops, picking them up and equipping them.
 - Buying and selling with vendors, and the healer.
-- Server rule `experienceRate` (exactly 3x at 300%, checked with kills); see [settings](../SETTINGS.md#server-rules).
+- Server rules `experienceRate` (exactly 3x at 300%), `itemDropRate` (half of ordinary kills drop at 1000%, against about one in twenty) and `allFollowers` (all three out, dismissing and rejoining); see [settings](../SETTINGS.md#server-rules).
 
 ## Partly working
 
-- Server rules `legendaryDropRate`, `itemDropRate` and `allFollowers` build and load in the game server; their effect in game has not been checked yet ([settings](../SETTINGS.md#server-rules)).
+- Server rule `legendaryDropRate` loads, but a low-level hero rolls no legendaries, so its effect has not been seen ([settings](../SETTINGS.md#server-rules)).
 - Embedded item and crafting data is passed through the gateway unchanged. Its fields have not been compared.
 
 ## Not working yet

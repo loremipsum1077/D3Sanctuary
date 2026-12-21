@@ -92,6 +92,17 @@ float SanctuaryRuleDropChance(float chance, int32 drop_type, BOOL legendary) {
 
 float SanctuaryRuleLegendaryChance(float chance) { return chance * rate(legendary_rate); }
 
+// The "no drop" roll of a loot table, which ordinary monsters fail most of the
+// time before any item rolls. The rate raises the chance of dropping anything:
+// a 92% chance of nothing at 1000% becomes a 20% chance of nothing. The rate is
+// never below 100%, so quest items and anything sure to drop still drop.
+float SanctuaryRuleNoDropChance(float no_drop) {
+    const float scale = rate(item_rate);
+    if (scale <= 1.0f) return no_drop;
+    const float drop = (1.0f - no_drop) * scale;
+    return drop >= 1.0f ? 0.0f : 1.0f - drop;
+}
+
 // The followers a game rule applies to. With the rule off this is the game's
 // own one follower (also when there is none), so the loops in the overlay do
 // exactly what the original did.
@@ -146,6 +157,18 @@ void SanctuaryRulesUpdate() {
                     NPCHandleDismissal(*follower, FALSE, FALSE);
                 }
             }
+            continue;
+        }
+        if (count > 1 && (chosen == HC_NONE || out_of_class(id, chosen) == ACDID_INVALID)) {
+            // The chosen follower was dismissed or sent away: the others leave with it.
+            for (int i = 0; i < count; ++i) {
+                ActorCommonData* follower = ACDTryToGet(followers[i]);
+                if (follower) {
+                    std::printf("rules: the %s leaves with the others\n", class_name(class_of(followers[i])));
+                    NPCHandleDismissal(*follower, FALSE, FALSE);
+                }
+            }
+            std::fflush(stdout);
             continue;
         }
         if (chosen == HC_NONE || out_of_class(id, chosen) == ACDID_INVALID || !hero->IsAlive() ||

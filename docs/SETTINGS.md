@@ -42,13 +42,14 @@ nothing. They apply to everyone in the game, from the next time the game server 
   bonuses. Challenge Rifts still give none, as in the game.
 - `legendaryDropRate` (0 to 10000%): the chance of every legendary and set item roll, on top of magic find, the
   difficulty and rift bonuses and `bonusLegendary`.
-- `itemDropRate` (0 to 10000%): the chance of every other item roll in the monster and chest loot tables (magic and
-  rare items, gems, gold, potions and crafting materials). A roll that already always drops stays one item. Nested
-  tables keep their own chance, so the rate counts once.
+- `itemDropRate` (100 to 10000%): how often monsters and chests drop something. Most loot tables first roll whether
+  anything drops at all (an ordinary monster drops nothing about nine times in ten); the rate multiplies the chance
+  of dropping, and then the chance of each item roll that is not already sure. It never goes below the game's own
+  rate, so quest items still drop.
 - `allFollowers` (on or off): once your chosen follower is out, the other followers you have hired before come out
   beside it, one a second, each with its own gear, skills and level from your stable. Nothing in the save changes.
   The game's rules stay: followers only when you play alone, and not in Greater Rifts, boss fights, the Challenge
-  Rift or PvP. Dismissing a follower sends all of them away; hiring one that is already out makes it your chosen
+  Rift or PvP. Dismissing your chosen follower sends the others away within a second; hiring one that is already out makes it your chosen
   follower. Levelling, saving, gear and skill changes, revival and leaving a world apply to every follower out.
   Turned off, the extra followers go back to the stable within a second.
 

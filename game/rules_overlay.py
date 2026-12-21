@@ -45,6 +45,10 @@ EDITS = (
      "BOOL bIsLegendary = sLootModifierIsLegendary(tLootDropModifier); "
      "float SanctuaryRuleDropChance(float, int32, BOOL); "
      "flChance = SanctuaryRuleDropChance(flChance, (int32)tLootDropModifier.eDropType, bIsLegendary);"),
+    # The chance that a loot table drops anything at all (its "no drop" roll).
+    ("X/Server/Loot/Loot.cpp",
+     "        bNoDrop = flRoll < flNoDropChance;",
+     "        float SanctuaryRuleNoDropChance(float); bNoDrop = flRoll < SanctuaryRuleNoDropChance(flNoDropChance);"),
     # The legendary entry of a "one of" treasure class.
     ("X/Server/Loot/Loot.cpp",
      "float flChance = flNaturalChance;",
@@ -73,23 +77,6 @@ EDITS = (
     ("X/Server/SHireling.cpp",
      "idValidHirelings[nCount++] = ptACDHireling->id;",
      "if (nCount < 4) idValidHirelings[nCount++] = ptACDHireling->id;"),
-    # Dismissing on the follower screen sends them all away.
-    ("X/Server/SNPC.cpp",
-     "PowerStart(tACDPet.id, GlobalSNOGet(GLOBALSNO_POWERS_HIRELING_DISMISS), tTarget);",
-     "PowerStart(tACDPet.id, GlobalSNOGet(GLOBALSNO_POWERS_HIRELING_DISMISS), tTarget);\n"
-     "                {\n"
-     "                    int SanctuaryFollowers(ACDID, ACDID *, int);\n"
-     "                    ACDID arSanctuaryFollowers[8];\n"
-     "                    const int nSanctuaryFollowers = SanctuaryFollowers(tACDPlayer.id, arSanctuaryFollowers, 8);\n"
-     "                    for (int i = 0; i < nSanctuaryFollowers; ++i)\n"
-     "                    {\n"
-     "                        if (arSanctuaryFollowers[i] == tACDPet.id || !ACDTryToGet(arSanctuaryFollowers[i]))\n"
-     "                            continue;\n"
-     "                        Target tSanctuaryTarget;\n"
-     "                        tSanctuaryTarget.InitializeFromACD(arSanctuaryFollowers[i], FALSE, FALSE);\n"
-     "                        PowerStart(arSanctuaryFollowers[i], GlobalSNOGet(GLOBALSNO_POWERS_HIRELING_DISMISS), tSanctuaryTarget);\n"
-     "                    }\n"
-     "                }"),
 )
 
 # Appended: the follower spawn, which uses the unit's own declarations.

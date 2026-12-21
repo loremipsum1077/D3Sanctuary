@@ -74,8 +74,8 @@ inline const Setting kSettings[] = {
      "Experience rate (%): 0 turns experience off"},
     {"legendaryDropRate", "Sanctuary.LegendaryDropRate", Kind::Percent, 100, 0, 10000, "rules",
      "Legendary and set item drop rate (%)"},
-    {"itemDropRate", "Sanctuary.ItemDropRate", Kind::Percent, 100, 0, 10000, "rules",
-     "Other drop rate (%): items, gold and potions from monsters and chests"},
+    {"itemDropRate", "Sanctuary.ItemDropRate", Kind::Percent, 100, 100, 10000, "rules",
+     "Drop rate (%): how often monsters and chests drop items, gold and potions"},
     {"allFollowers", "Sanctuary.AllFollowers", Kind::Toggle, 0, 0, 1, "followers",
      "All followers at once: the Templar, Scoundrel and Enchantress you have met come out together"},
 };
