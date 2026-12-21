@@ -147,15 +147,19 @@ void create_hero(Member& member) {
     handle.Export(*hero->mutable_saved_attributes()->mutable_gb_handle());
 }
 
+// D3_SYNTHETIC_SEASONAL=1 checks a seasonal game without a client.
+bool synthetic_seasonal() {
+    const char* seasonal = std::getenv("D3_SYNTHETIC_SEASONAL");
+    return seasonal && std::strcmp(seasonal, "1") == 0;
+}
+
 // A synthetic hero for the in-process guests, when no save fills the slot.
 void ensure_synthetic(int slot) {
     Member& member = party[slot];
     if (member.used) return;
     member.used = true;
     member.stored = StoredHero{static_cast<uint64_t>(slot + 1), slot ? "Companion" : "Synthetic"};
-    // D3_SYNTHETIC_SEASONAL=1 checks a seasonal game without a client.
-    const char* seasonal = std::getenv("D3_SYNTHETIC_SEASONAL");
-    member.stored.seasonal = seasonal && std::strcmp(seasonal, "1") == 0;
+    member.stored.seasonal = synthetic_seasonal();
     create_hero(member);
 }
 
@@ -319,7 +323,8 @@ bool hero_is_seasonal() {
     std::lock_guard lock(hero_mutex);
     for (const Member& member : party)
         if (member.used) return member.stored.seasonal;
-    return false;
+    // The check creates its game before its synthetic heroes join.
+    return synthetic_seasonal();
 }
 
 Guest::~Guest() { drop(); }
