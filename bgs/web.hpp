@@ -1,9 +1,16 @@
 #pragma once
 // The local web page the client opens during login: the login form, which
-// accepts anything and hands back a ticket, and two resources, the name filters
-// and the status text table. It runs inside the login server on --web-port.
-// This replaces bgs/loopback_auth.py and serves the same bytes.
+// checks the account and hands back a ticket for it, and two resources, the
+// name filters and the status text table. It runs inside the login server on
+// --web-port.
+#include "../src/data_json.hpp"
+#include "../src/storage/password.hpp"
+#include <chrono>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 
@@ -44,11 +51,61 @@ inline std::string login_form() {
 
 inline std::string ticket() {
     static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    std::random_device random;
     std::string out;
-    for (int i = 0; i < 32; ++i) out += alphabet[random() % 64];
+    for (unsigned char byte : sanctuary::storage::password::random_bytes(32)) out += alphabet[byte % 64];
     return out;
 }
+
+// Tickets the login form handed out, each good once and for ten minutes.
+class Tickets {
+public:
+    std::string issue(int64_t account) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = open_.begin(); it != open_.end();)
+            it = now - it->second.second > std::chrono::minutes(10) ? open_.erase(it) : std::next(it);
+        auto value = ticket();
+        open_[value] = {account, now};
+        return value;
+    }
+    std::optional<int64_t> redeem(const std::string& value) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = open_.find(value);
+        if (it == open_.end()) return std::nullopt;
+        const auto entry = it->second;
+        open_.erase(it);
+        if (std::chrono::steady_clock::now() - entry.second > std::chrono::minutes(10)) return std::nullopt;
+        return entry.first;
+    }
+
+private:
+    std::mutex mutex_;
+    std::map<std::string, std::pair<int64_t, std::chrono::steady_clock::time_point>> open_;
+};
+
+// What the login form typed: the account name and the password, from the
+// client's post {"inputs": [{"input_id": "account_name", "value": "..."}, ...]}.
+struct Typed {
+    std::string name, secret;
+};
+
+inline std::optional<Typed> typed(const std::string& body) {
+    try {
+        const auto json = sanctuary::data::JsonParser(body).parse();
+        Typed out;
+        for (const auto& input : json.list("inputs", 16)) {
+            const auto id = input.text("input_id");
+            if (id == "account_name") out.name = input.text("value");
+            if (id == "password") out.secret = input.text("value");
+        }
+        return out;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+// Opens an account for the typed name and password, or none.
+using Login = std::function<std::optional<int64_t>(const Typed&)>;
 
 inline std::string response(int status, const std::string& body, const char* type) {
     const char* reason = status == 200 ? "OK" : status == 404 ? "Not Found" : status == 413 ? "Payload Too Large"
@@ -57,17 +114,32 @@ inline std::string response(int status, const std::string& body, const char* typ
            "\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
 }
 
-// The answer to one request. `headers` holds the request line and headers; the
-// body of a login post is never looked at, so typed credentials are not kept.
-inline std::string answer(const std::string& method, const std::string& path) {
+// The answer to one request. A login post's body is read only to check the
+// account; what was typed is never kept or logged.
+inline std::string answer(const std::string& method, const std::string& path, const std::string& body = {},
+                          const Login& login = {}, Tickets* tickets = nullptr) {
     const char* json = "application/json;charset=utf-8";
     if (method == "GET" && path == "/resource/empty-wordfilters")
         return response(200, word_filters(), "application/octet-stream");
     if (method == "GET" && path == "/resource/rich-presence")
         return response(200, rich_presence(), "application/octet-stream");
     if (method == "GET" && path == "/battlenet/login") return response(200, login_form(), json);
-    if (method == "POST" && path == "/battlenet/login")
-        return response(200, R"({"authentication_state": "DONE", "login_ticket": ")" + ticket() + "\"}", json);
+    if (method == "POST" && path == "/battlenet/login") {
+        if (!login || !tickets)
+            return response(200, R"({"authentication_state": "DONE", "login_ticket": ")" + ticket() + "\"}", json);
+        // A body in another shape counts as an empty form: local play still
+        // opens the first account, and a server that requires accounts refuses.
+        const auto account = login(typed(body).value_or(Typed{}));
+        if (!account) {
+            // The form again, with the reason, as the real page answers a wrong password.
+            auto form = login_form();
+            form.insert(form.size() - 1, R"(, "error_code": "INVALID_ACCOUNT_OR_CREDENTIALS", )"
+                                         R"("error_message": "Check the account name and password.")");
+            return response(200, form, json);
+        }
+        return response(200, R"({"authentication_state": "DONE", "login_ticket": ")" + tickets->issue(*account) + "\"}",
+                        json);
+    }
     return response(404, "", "text/plain");
 }
 

@@ -2,6 +2,7 @@
 // Child processes for `d3sanctuary play`. Each one writes its output to a log
 // file. On Windows they share a job object that ends them all when the launcher
 // ends, even after a crash, as LocalExile's launcher does.
+#include "private_address.hpp"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -279,10 +280,12 @@ inline bool valid(Socket s) { return s >= 0; }
 inline void close_socket(Socket s) { close(s); }
 #endif
 
-inline sockaddr_in loopback(uint16_t port) {
+// A port on an IPv4 address in host byte order: this computer only by default,
+// or one of its private addresses when friends join.
+inline sockaddr_in loopback(uint16_t port, uint32_t host = INADDR_LOOPBACK) {
     sockaddr_in address{};
     address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_addr.s_addr = htonl(host);
     address.sin_port = htons(port);
     return address;
 }
@@ -304,18 +307,18 @@ inline fs::path self_path() {
 #endif
 }
 
-// True when something accepts connections on the loopback port.
-inline bool listening(uint16_t port) {
+// True when something accepts connections on the port.
+inline bool listening(uint16_t port, uint32_t host = INADDR_LOOPBACK) {
     const Socket s = socket(AF_INET, SOCK_STREAM, 0);
     if (!valid(s)) return false;
-    const auto address = loopback(port);
+    const auto address = loopback(port, host);
     const bool ok = connect(s, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0;
     close_socket(s);
     return ok;
 }
 
-// True when the loopback port is free to listen on.
-inline bool port_free(uint16_t port) {
+// True when the port is free to listen on.
+inline bool port_free(uint16_t port, uint32_t host = INADDR_LOOPBACK) {
     const Socket s = socket(AF_INET, SOCK_STREAM, 0);
     if (!valid(s)) return false;
 #ifdef _WIN32
@@ -327,7 +330,7 @@ inline bool port_free(uint16_t port) {
     int reuse = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
 #endif
-    const auto address = loopback(port);
+    const auto address = loopback(port, host);
     const bool ok = bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof address) == 0;
     close_socket(s);
     return ok;

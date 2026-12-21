@@ -1,5 +1,6 @@
 // The gateway with made-up tables, the same checks as tools/test_pc_gateway.py.
 #include "gateway/gateway.hpp"
+#include "play/private_address.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -65,6 +66,16 @@ Table::Message decode(const Table& table, const std::string& framed) {
 }  // namespace
 
 int main() {
+    {  // Only private IPv4 addresses can host friends.
+        using namespace sanctuary::address;
+        uint32_t a = 0;
+        for (const char* ok : {"192.168.1.20", "10.0.0.5", "172.16.0.1", "172.31.255.254", "100.64.0.1", "100.127.3.4"})
+            CHECK(private_host(ok, a) && format_ipv4(a) == ok);
+        for (const char* no : {"127.0.0.1", "8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1", "0.0.0.0", "", "1.2.3",
+                               "1.2.3.4.5", "192.168.01.2", "192.168.1.256", "192.168.1.2 ", "10.0.0.x", "::1",
+                               "us.actual.battle.net"})
+            CHECK(!private_host(no, a));
+    }
     const Table console(table_text(595, 3, {"field\t0\t1\t0\t0\t255\t17\t-1\t0\t0"}), Attributes(kAttributes));
     const Table pc(table_text(560, 7, {}), Attributes(kAttributes, {{"Pet_Owner", {-1, 8}}}));
     auto quiet = [](const std::string&) {};
@@ -130,6 +141,20 @@ int main() {
         const auto packets =
             session.from_client(frame(pc, 46, list({header(46, false), n(0), n(5), list({n(1), n(17459)})})).substr(4));
         CHECK(decode(console, packets.out.at(0)).value[3] == list({n(900), n(17459)}));
+    }
+    {  // With the saves known, every player's hero shows its owner's account.
+        Session session(console, pc, quiet);
+        session.account_of = [](int64_t hero) -> int64_t { return hero == 5 ? 3 : hero == 6 ? 4 : 0; };
+        session.from_client(frame(pc, 16, list({header(16, false), n(5), n(1), n(0), n(2), n(7), n(99)})).substr(4));
+        const int64_t cases[][3] = {{5, 4, 3}, {6, 8, 4}, {9, 12, 12}};
+        for (const auto& c : cases) {
+            const auto sent = session.from_server(
+                frame(console, 46, list({header(46, true), n(0), n(c[0]), list({n(c[1]), n(17459)})})).substr(4));
+            CHECK(decode(pc, sent.at(0)).value == list({list({n(46)}), n(0), n(c[0]), list({n(c[2]), n(17459)})}));
+        }
+        const auto packets =
+            session.from_client(frame(pc, 46, list({header(46, false), n(0), n(6), list({n(4), n(17459)})})).substr(4));
+        CHECK(decode(console, packets.out.at(0)).value[3] == list({n(8), n(17459)}));
     }
     {  // Actors that the PC lacks are hidden.
         Session session(console, pc, quiet, std::set<int64_t>{100});

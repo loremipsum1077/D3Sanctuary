@@ -30,6 +30,7 @@ using play::Socket;
 
 struct Options {
     uint16_t listen = 1119, forward = 11190;
+    uint32_t host = INADDR_LOOPBACK;  // Where to listen: this computer, or a private address of it.
     fs::path certdir;
 };
 
@@ -386,11 +387,11 @@ inline int run(const Options& options) {
     PCCERT_CONTEXT cert = certificate(options.certdir);
     Credentials credentials(cert);
     const Socket listener = socket(AF_INET, SOCK_STREAM, 0);
-    const auto address = play::loopback(options.listen);
+    const auto address = play::loopback(options.listen, options.host);
     if (!play::valid(listener) || bind(listener, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0 ||
         listen(listener, 16) != 0)
         throw Error("cannot listen on the TLS port");
-    log("TLS on 127.0.0.1:" + std::to_string(options.listen) + " -> 127.0.0.1:" + std::to_string(options.forward));
+    log("TLS on " + sanctuary::address::format_ipv4(options.host) + ":" + std::to_string(options.listen) + " -> 127.0.0.1:" + std::to_string(options.forward));
     for (;;) {
         const Socket client = accept(listener, nullptr, nullptr);
         if (!play::valid(client)) continue;

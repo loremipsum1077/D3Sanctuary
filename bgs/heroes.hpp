@@ -24,17 +24,21 @@ struct Hero {
 class HeroStore {
 public:
     explicit HeroStore(const std::filesystem::path& data_dir = {})
-        : saves_(data_dir), account_(saves_.local_account()) {}
+        : saves_(data_dir), local_(saves_.local_account()) {}
 
-    std::vector<Hero> list() {
+    // The account that plays when no login named another one.
+    int64_t local_account() const { return local_; }
+
+    // Each call takes the account it is for; 0 means the local account.
+    std::vector<Hero> list(int64_t account = 0) {
         std::vector<Hero> result;
-        for (const auto& stored : saves_.heroes(account_)) result.push_back(to_hero(stored));
+        for (const auto& stored : saves_.heroes(account ? account : local_)) result.push_back(to_hero(stored));
         return result;
     }
 
-    uint64_t create(const std::vector<uint8_t>& payload) {
+    uint64_t create(const std::vector<uint8_t>& payload, int64_t account = 0) {
         sanctuary::storage::Hero hero;
-        hero.account = account_;
+        hero.account = account ? account : local_;
         bool name = false, klass = false, hardcore = false, female = false, season = false;
         ProtoReader in(payload);
         while (!in.done()) {
@@ -64,9 +68,9 @@ public:
 
     // The list shows a saved hero's own digest, with its level, quest and
     // equipment. The console and PC formats give its fields the same numbers.
-    std::vector<uint8_t> digest_list() {
+    std::vector<uint8_t> digest_list(int64_t account = 0) {
         ProtoWriter out;
-        for (const auto& stored : saves_.heroes(account_, true)) {
+        for (const auto& stored : saves_.heroes(account ? account : local_, true)) {
             auto saved = saved_digest(stored.progress);
             out.message_field(1, saved.empty() ? digest(to_hero(stored)) : saved);
         }
@@ -123,7 +127,7 @@ private:
     }
 
     sanctuary::storage::Saves saves_;
-    int64_t account_;
+    int64_t local_;
 };
 
 } // namespace bgs

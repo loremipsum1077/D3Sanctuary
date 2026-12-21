@@ -14,8 +14,14 @@
 //     client from ever reaching the real Blizzard service - which is what
 //     protects the owner's account from a ban.
 //
-// The guard only ever ALLOWS loopback and BLOCKS everything else, so it can only
-// make the client safer; there is no mode in which it lets the client reach the
+// When a friend hosts the game, the launcher names one private IPv4 address in
+// D3_GUARD_HOST (home network or private overlay ranges only; see
+// src/play/private_address.hpp). Then *.battle.net resolves to that address,
+// and connects to it are allowed besides loopback. The real service never uses
+// those ranges, so this still cannot reach it.
+//
+// The guard only ever ALLOWS loopback (and that one private address) and BLOCKS
+// everything else, so it can only make the client safer; there is no mode in which it lets the client reach the
 // real service. It is meant for an offline, loopback-only test server only.
 //
 // This file contains no game code, no game bytes and no certificate. It hooks
@@ -34,6 +40,8 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <string>
+#include "../../src/play/private_address.hpp"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -79,11 +87,34 @@ static loadlibraryexw_t real_LoadLibraryExW = nullptr;
 static void hook_all_modules(); // fwd
 
 // ---- policy helpers ---------------------------------------------------------
+// The friend's computer, from D3_GUARD_HOST: 0 when none, else a private IPv4
+// address in host order. Set once, before any hook is installed.
+static uint32_t g_host = 0;
+static char g_host_text[16] = "127.0.0.1";
+static wchar_t g_host_wide[16] = L"127.0.0.1";
+
+static void read_host() {
+    char text[32] = {0};
+    DWORD got = GetEnvironmentVariableA("D3_GUARD_HOST", text, sizeof(text));
+    if (!got || got >= sizeof(text)) return;
+    uint32_t host = 0;
+    if (!sanctuary::address::private_host(text, host)) {
+        logf("D3_GUARD_HOST '%s' is not a private IPv4 address; ignored", text);
+        return;
+    }
+    const std::string canonical = sanctuary::address::format_ipv4(host);
+    g_host = host;
+    snprintf(g_host_text, sizeof(g_host_text), "%s", canonical.c_str());
+    for (size_t i = 0; i <= canonical.size(); ++i) g_host_wide[i] = wchar_t(canonical.c_str()[i]);
+}
+
+// Loopback, or the friend's computer when one was named.
 static bool addr_is_loopback(const sockaddr *sa) {
     if (!sa) return false;
     if (sa->sa_family == AF_INET) {
         auto *a = reinterpret_cast<const sockaddr_in *>(sa);
-        return ntohl(a->sin_addr.s_addr) >> 24 == 127; // 127.0.0.0/8
+        const uint32_t ip = ntohl(a->sin_addr.s_addr);
+        return ip >> 24 == 127 || (g_host && ip == g_host); // 127.0.0.0/8
     }
     if (sa->sa_family == AF_INET6) {
         auto *a = reinterpret_cast<const sockaddr_in6 *>(sa);
@@ -164,8 +195,8 @@ static int WSAAPI my_WSAConnect(SOCKET s, const sockaddr *name, int namelen,
 static int WSAAPI my_getaddrinfo(PCSTR node, PCSTR service,
                                  const ADDRINFOA *hints, PADDRINFOA *res) {
     if (name_is_battlenet(node)) {
-        logf("getaddrinfo '%s' -> 127.0.0.1 (redirected)", node);
-        return real_getaddrinfo("127.0.0.1", service, hints, res);
+        logf("getaddrinfo '%s' -> %s (redirected)", node, g_host_text);
+        return real_getaddrinfo(g_host_text, service, hints, res);
     }
     return real_getaddrinfo(node, service, hints, res);
 }
@@ -174,16 +205,16 @@ static int WSAAPI my_GetAddrInfoW(PCWSTR node, PCWSTR service,
                                   const ADDRINFOW *hints, PADDRINFOW *res) {
     char ascii[256];
     if (wname_is_battlenet(node, ascii, sizeof(ascii))) {
-        logf("GetAddrInfoW '%s' -> 127.0.0.1 (redirected)", ascii);
-        return real_GetAddrInfoW(L"127.0.0.1", service, hints, res);
+        logf("GetAddrInfoW '%s' -> %s (redirected)", ascii, g_host_text);
+        return real_GetAddrInfoW(g_host_wide, service, hints, res);
     }
     return real_GetAddrInfoW(node, service, hints, res);
 }
 
 static struct hostent *WSAAPI my_gethostbyname(const char *name) {
     if (name_is_battlenet(name)) {
-        logf("gethostbyname '%s' -> 127.0.0.1 (redirected)", name);
-        return real_gethostbyname("127.0.0.1");
+        logf("gethostbyname '%s' -> %s (redirected)", name, g_host_text);
+        return real_gethostbyname(g_host_text);
     }
     return real_gethostbyname(name);
 }
@@ -285,6 +316,7 @@ static void open_log() {
 
 static void install() {
     open_log();
+    read_host();
     HMODULE ws = LoadLibraryW(L"ws2_32.dll");
     HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
     // Resolve the real functions directly, via the genuine GetProcAddress, so we
@@ -307,8 +339,9 @@ static void install() {
         }
     hook_all_modules();
     logf("loopback guard active (pid %lu); %d/%d entry points resolved. "
-         "battle.net -> 127.0.0.1, non-loopback connect() refused.",
-         GetCurrentProcessId(), kHookCount - missing, kHookCount);
+         "battle.net -> %s, connect() to anything but loopback%s refused.",
+         GetCurrentProcessId(), kHookCount - missing, kHookCount, g_host_text,
+         g_host ? " and that address" : "");
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {

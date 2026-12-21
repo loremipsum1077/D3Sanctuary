@@ -11,7 +11,9 @@
 #include "bgs.hpp"
 #include "heroes.hpp"
 #include "websocket.hpp"
+#include <cctype>
 #include <map>
+#include <optional>
 #include <cstdint>
 #include <ctime>
 #include <functional>
@@ -38,11 +40,19 @@ public:
     // client's resources, and the gateway port that Start Game hands to the client.
     // The server may change both before use.
     uint16_t web_port = 40100;
+    // Turns the ticket the web login handed out into the account it opened.
+    // Unset (tests), every login opens the local account.
+    std::function<std::optional<int64_t>(const std::string &)> redeem;
+    // The account's name, for the battle tag the client shows.
+    std::function<std::string(int64_t)> account_name;
     uint16_t game_port = 6665;
+    // The address the client reaches the web page and the gateway at: this
+    // computer, or its address on a private network when friends join.
+    std::string host = "127.0.0.1";
     // The web-auth login URL pushed to the client after Logon. The client opens it
     // to complete its credential step.
     std::string web_url(const char* path) const {
-        return "http://127.0.0.1:" + std::to_string(web_port) + path;
+        return "http://" + host + ":" + std::to_string(web_port) + path;
     }
 
     // True once the peer should be disconnected (bad handshake or a close frame).
@@ -277,9 +287,9 @@ private:
         std::vector<uint8_t> out;
         LogonResult result;
         result.error_code = 0;
-        result.account_id = make_account_id(1);
-        result.game_account_id.push_back(make_game_account_id(1));
-        result.battle_tag = "Tester#1234";
+        result.account_id = make_account_id(static_cast<uint64_t>(account()));
+        result.game_account_id.push_back(make_game_account_id(static_cast<uint64_t>(account())));
+        result.battle_tag = battle_tag();
         result.available_region.push_back(1);
         result.connected_region = 1;
         result.geoip_country = "US";
@@ -298,6 +308,23 @@ private:
     // after its web login. We accept any credential, answer NoData, then push
     // OnLogonComplete (full result). Account selection is a later client action.
     std::vector<uint8_t> handle_verify_web_credentials(const Message &msg) {
+        if (redeem) {
+            std::string ticket;
+            try {
+                ProtoReader in(msg.body);
+                while (!in.done()) {
+                    WireType type;
+                    if (in.tag(type) == 1 && type == WireType::Bytes) ticket = in.str();
+                    else in.skip(type);
+                }
+            } catch (const std::exception &) {}
+            const auto opened = redeem(ticket);
+            if (!opened) {
+                log("AuthenticationService.VerifyWebCredentials -> denied (unknown ticket)");
+                return ws::encode(ws::Binary, build_response(msg.header, {}, 3));
+            }
+            account_ = *opened;
+        }
         log("AuthenticationService.VerifyWebCredentials -> NoData + OnLogonComplete(ok)");
         auto out = ws::encode(ws::Binary, build_response(msg.header, {}, 0));
         auto done = complete_logon();
@@ -317,10 +344,10 @@ private:
                       static_cast<long long>(req.msg_id));
         if (req.msg_id != 270) log(buf);
         std::vector<uint8_t> d3_reply;
-        if (req.msg_id == 0) d3_reply = heroes_->digest_list();
+        if (req.msg_id == 0) d3_reply = heroes_->digest_list(account());
         if (req.msg_id == 1) {
             try {
-                auto id = heroes_->create(req.payload);
+                auto id = heroes_->create(req.payload, account());
                 ProtoWriter created;
                 created.varint_field(1, id); // CreateHeroResponse.hero_id
                 d3_reply = created.take();
@@ -424,14 +451,14 @@ private:
     // Builds the OnNotificationReceived(InitialLoginData) push frame.
     std::vector<uint8_t> build_initial_login_push() {
         log("  -> OnNotificationReceived(InitialLoginData)");
-        EntityId account_id = make_account_id(1);
-        EntityId game_account_id = make_game_account_id(1);
+        EntityId account_id = make_account_id(static_cast<uint64_t>(account()));
+        EntityId game_account_id = make_game_account_id(static_cast<uint64_t>(account()));
         auto notif = ws::encode(
             ws::Binary, build_request(service_hash::kNotificationListener,
                                       /*OnNotificationReceived*/ 1, server_token_,
                                       build_initial_login_notification(account_id, game_account_id,
                                                                        kInitialLoginServiceId,
-                                                                       heroes_->digest_list())));
+                                                                       heroes_->digest_list(account()))));
         server_token_ += 2;
         return notif;
     }
@@ -463,10 +490,10 @@ private:
         return id.take();
     }
 
-    static std::vector<uint8_t> party_member(const std::vector<uint8_t> &state) {
+    std::vector<uint8_t> party_member(const std::vector<uint8_t> &state) {
         ProtoWriter identity;
-        identity.message_field(1, make_account_id(1).serialize());
-        identity.message_field(2, make_game_account_id(1).serialize());
+        identity.message_field(1, make_account_id(static_cast<uint64_t>(account())).serialize());
+        identity.message_field(2, make_game_account_id(static_cast<uint64_t>(account())).serialize());
         ProtoWriter member;
         member.message_field(1, identity.take());
         member.message_field(2, state);
@@ -603,7 +630,7 @@ private:
         auto out = ws::encode(ws::Binary, build_response(msg.header, resp.take(), 0));
 
         ProtoWriter address;
-        address.string_field(1, "127.0.0.1");
+        address.string_field(1, host);
         address.varint_field(2, game_port);
         ProtoWriter connect;
         connect.message_field(1, address.take());
@@ -674,7 +701,7 @@ private:
         if (method != 4 && method != 5) return out;
         // Both requests carry state_change in field 2, as do the notifications.
         ProtoWriter note;
-        note.message_field(1, make_game_account_id(1).serialize());
+        note.message_field(1, make_game_account_id(static_cast<uint64_t>(account())).serialize());
         ProtoReader in(msg.body);
         while (!in.done()) {
             WireType type;
@@ -696,6 +723,21 @@ private:
     std::map<uint64_t, std::vector<uint8_t>> presence_listeners_;
     HeroStore local_heroes_;
     HeroStore* heroes_;
+    int64_t account_ = 0;  // The account this connection plays, once known.
+    int64_t account() {
+        if (!account_) account_ = heroes_->local_account();
+        return account_;
+    }
+    std::string battle_tag() {
+        std::string name = account_name ? account_name(account()) : std::string();
+        // A battle tag is a name of letters and digits, then # and a number.
+        std::string clean;
+        for (unsigned char c : name)
+            if (std::isalnum(c)) clean += static_cast<char>(c);
+        if (clean.empty()) clean = "Player";
+        if (clean.size() > 12) clean.resize(12);
+        return clean + "#" + std::to_string(1000 + account());
+    }
     std::vector<uint8_t> in_;
     uint32_t session_counter_ = 0;
     std::vector<uint8_t> session_key_;

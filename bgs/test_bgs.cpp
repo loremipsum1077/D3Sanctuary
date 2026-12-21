@@ -5,6 +5,8 @@
 #include "connection.hpp"
 #include "proto.hpp"
 #include "websocket.hpp"
+#include "web.hpp"
+#include "../src/storage/accounts.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstdint>
@@ -777,6 +779,63 @@ int main() {
             CHECK(contains(matched[1].body, "127.0.0.1") && contains(matched[1].body, "SGameId"));
             CHECK(contains(matched[1].body, "PARM"));
         }
+    }
+
+    // --- web login: the account is checked and a one-time ticket names it ---
+    {
+        sanctuary::storage::Accounts accounts;
+        const auto bryn = accounts.create("Bryn", "hunter2!");
+        web::Tickets tickets;
+        bool required = true;
+        web::Login login = [&](const web::Typed& t) { return accounts.login(t.name, t.secret, required); };
+        auto post = [&](const std::string& body) {
+            return web::answer("POST", "/battlenet/login", body, login, &tickets);
+        };
+        const std::string good = R"({"inputs":[{"input_id":"account_name","value":"Bryn"},)"
+                                 R"({"input_id":"password","value":"hunter2!"}]})";
+        const auto ok = post(good);
+        CHECK(ok.find("\"DONE\"") != std::string::npos);
+        const auto at = ok.find("\"login_ticket\": \"") + 17;
+        const auto ticket = ok.substr(at, ok.find('"', at) - at);
+        CHECK(ticket.size() == 32);
+        const auto bad = post(R"({"inputs":[{"input_id":"account_name","value":"Bryn"},)"
+                              R"({"input_id":"password","value":"nope"}]})");
+        CHECK(bad.find("INVALID_ACCOUNT_OR_CREDENTIALS") != std::string::npos && bad.find("DONE") == std::string::npos);
+        CHECK(post("not json").find("DONE") == std::string::npos);
+        CHECK(bad.find("nope") == std::string::npos);
+
+        // The connection redeems the ticket once and plays that account.
+        auto verify = [&](const std::string& value) {
+            Session s;
+            s.redeem = [&](const std::string& t) { return tickets.redeem(t); };
+            s.account_name = [&](int64_t id) { return accounts.get(id)->name; };
+            std::string upgrade =
+                "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+            s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+            Header h;
+            h.service_id = 0; h.method_id = 7; h.token = 9;
+            h.service_hash = service_hash::kAuthServer;
+            ProtoWriter body;
+            body.string_field(1, value);
+            auto frame = client_frame(ws::Binary, build_message(h, body.take()));
+            return s.feed(frame.data(), frame.size());
+        };
+        auto reply = verify(ticket);
+        ws::Frame f1; size_t u1 = 0;
+        CHECK(ws::decode(reply, f1, u1));
+        CHECK(parse_message(f1.payload).header.status == 0);
+        std::vector<uint8_t> rest(reply.begin() + u1, reply.end());
+        ws::Frame f2; size_t u2 = 0;
+        CHECK(ws::decode(rest, f2, u2));
+        const std::string tag = "Bryn#" + std::to_string(1000 + bryn);
+        CHECK(std::search(f2.payload.begin(), f2.payload.end(), tag.begin(), tag.end()) != f2.payload.end());
+        // A ticket works once.
+        auto again = verify(ticket);
+        ws::Frame f3; size_t u3 = 0;
+        CHECK(ws::decode(again, f3, u3));
+        CHECK(parse_message(f3.payload).header.status == 3);
+        CHECK(again.size() == u3);
     }
 
     if (failures == 0) std::printf("ALL BGS TRANSPORT TESTS PASSED\n");

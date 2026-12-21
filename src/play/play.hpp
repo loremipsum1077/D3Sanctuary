@@ -21,6 +21,12 @@ struct Options {
     bool client = true;     // --no-client runs only the servers.
     int port_base = 0;      // --port-base N: N, N+1, ... instead of the default ports.
     bool any_client = false; // --any-client accepts a client build that is not on the list.
+    // --host A: friends on a private network (home network or an overlay such as
+    // Tailscale) join at A, a private IPv4 address of this computer. Accounts
+    // then need their password.
+    std::string host;
+    // --join A: start only the guarded client, for the game a friend hosts at A.
+    std::string join;
 };
 
 struct Ports {
@@ -165,6 +171,9 @@ class Launch {
 public:
     Launch(const Options& options, const Emit& emit, const Stop& stop)
         : options_(options), emit_(emit), stop_(stop) {
+        if (!options.host.empty() && !address::private_host(options.host, host_)) throw Failure("invalid_arguments", 2);
+        if (!options.join.empty() && !address::private_host(options.join, host_)) throw Failure("invalid_arguments", 2);
+        if (!options.host.empty() && !options.join.empty()) throw Failure("invalid_arguments", 2);
         if (options.port_base) {
             if (options.port_base < 1024 || options.port_base > 65530) throw Failure("invalid_arguments", 2);
             const auto base = static_cast<uint16_t>(options.port_base);
@@ -208,6 +217,7 @@ private:
     Result start_all() {
         step("check", "Checking the setup");
         config_ = read_config(options_.root);
+        if (!options_.join.empty()) return join_friend();
         check();
         logs_ = new_log_folder(options_.root);
         prepare_tables();
@@ -215,17 +225,20 @@ private:
         const auto scripts = config_.checkout;
         const auto data = options_.root;
         // The login server is this program, started again in login mode.
-        start("login", {self_path(), "login", number(ports_.login), "--web-port", number(ports_.web), "--game-port",
-                        number(ports_.gateway)},
-              {{"D3_DATA_DIR", utf8(data)}}, ports_.login, 30s);
+        std::vector<fs::path> login{self_path(), "login", number(ports_.login), "--web-port", number(ports_.web),
+                                    "--game-port", number(ports_.gateway)};
+        if (sharing()) login.insert(login.end(), {"--host", options_.host, "--require-accounts"});
+        start("login", login, {{"D3_DATA_DIR", utf8(data)}}, ports_.login, 30s);
         // The login server also serves the web page the client opens at logon.
-        wait_for_port(ports_.web, 10s, "login");
+        wait_for_port(ports_.web, 10s, "login", host_);
 #ifdef _WIN32
         // On Windows the TLS front is this program, through the system's SChannel.
-        start("tls", {self_path(), "tls", "--listen", number(ports_.tls), "--forward", number(ports_.login),
-                      "--certdir", fs::absolute(data / "tls")},
-              {}, ports_.tls, 60s);
+        std::vector<fs::path> tls{self_path(), "tls", "--listen", number(ports_.tls), "--forward", number(ports_.login),
+                                  "--certdir", fs::absolute(data / "tls")};
+        if (sharing()) tls.insert(tls.end(), {"--host", options_.host});
+        start("tls", tls, {}, ports_.tls, 60s, {}, host_);
 #else
+        if (sharing()) throw Failure("invalid_arguments", 2);  // The Python TLS front listens on loopback only.
         start("tls", {config_.python, scripts / "bgs/tls_front.py", "--listen", number(ports_.tls), "--forward",
                       number(ports_.login), "--certdir", data / "tls"},
               {}, ports_.tls, 60s);
@@ -234,10 +247,12 @@ private:
               {{"D3_DATA_DIR", utf8(data)}, {"D3_SERVE_PORT", number(ports_.game)}}, ports_.game, 600s,
               config_.game_server.parent_path());
         // The gateway is this program, started again in gateway mode.
-        start("gateway", {self_path(), "gateway", "--console", tables_ / "console-messages.tsv", "--pc",
-                          tables_ / "messages.tsv", "--attributes", attributes(), "--actors", tables_ / "pc-actors.txt",
-                          "--port", number(ports_.gateway), "--server", number(ports_.game)},
-              {}, ports_.gateway, 120s);
+        std::vector<fs::path> gateway{self_path(), "gateway", "--console", tables_ / "console-messages.tsv", "--pc",
+                                      tables_ / "messages.tsv", "--attributes", attributes(), "--actors",
+                                      tables_ / "pc-actors.txt", "--port", number(ports_.gateway), "--server",
+                                      number(ports_.game), "--data-dir", fs::absolute(data)};
+        if (sharing()) gateway.insert(gateway.end(), {"--host", options_.host});
+        start("gateway", gateway, {}, ports_.gateway, 120s, {}, host_);
 
         std::optional<Watched> client;
         unsigned long client_pid = 0;
@@ -250,7 +265,9 @@ private:
                              ",\"login\":" + number(ports_.login) + ",\"web\":" + number(ports_.web) +
                              ",\"gateway\":" + number(ports_.gateway) + ",\"game\":" + number(ports_.game) + "}";
         if (client_pid) fields += ",\"clientPid\":" + std::to_string(client_pid);
-        emit_(fields, options_.client ? "Ready. The game is running." : "Ready. The servers are running.");
+        if (sharing()) fields += ",\"host\":" + json_string(options_.host);
+        emit_(fields, sharing() ? "Ready. Friends can join at " + options_.host + "."
+                      : options_.client ? "Ready. The game is running." : "Ready. The servers are running.");
 
         for (;;) {
             for (auto& service : services_)
@@ -274,6 +291,33 @@ private:
         std::string id;
         std::unique_ptr<Child> child;
     };
+
+    bool sharing() const { return !options_.host.empty(); }
+
+    // Only the guarded client, pointed at a friend's computer. It ends when the
+    // client closes.
+    Result join_friend() {
+        if (!options_.client) throw Failure("invalid_arguments", 2);
+        check_client();
+        logs_ = new_log_folder(options_.root);
+        step("client", "Starting the game");
+        const auto client_pid = start_client();
+        Watched client(client_pid);
+        emit_("\"event\":\"ready\",\"join\":" + json_string(options_.join) + ",\"clientPid\":" +
+                  std::to_string(client_pid),
+              "Ready. Joining the game at " + options_.join + ".");
+        for (;;) {
+            if (!client.running()) {
+                emit_("\"event\":\"client_exited\"", "The game closed");
+                return finish("stopped", 0);
+            }
+            if (stop_()) {
+                client.stop();
+                return finish("stopped", 0);
+            }
+            std::this_thread::sleep_for(200ms);
+        }
+    }
 
     static std::string number(int value) { return std::to_string(value); }
     static std::string utf8(const fs::path& path) {
@@ -305,8 +349,20 @@ private:
 #endif
         need(attributes(), "decomp_missing", "gateway");
         if (!fs::is_directory(config_.game_data)) throw Failure("game_data_missing", 3, "game");
-        need(config_.client, "client_missing", "client");
-        if (options_.client) need(config_.launcher, "program_missing", "launcher");
+        check_client();
+        // The address must belong to this computer, or nothing could listen on it.
+        if (sharing() && !port_free(0, host_)) throw Failure("host_unavailable", 3);
+        const int ports[] = {ports_.tls, ports_.login, ports_.web, ports_.gateway, ports_.game};
+        const char* names[] = {"tls", "login", "web", "gateway", "game"};
+        const bool shared[] = {true, false, true, true, false};
+        for (int i = 0; i < 5; ++i)
+            if (!port_free(static_cast<uint16_t>(ports[i]), shared[i] ? host_ : INADDR_LOOPBACK))
+                throw Failure("port_in_use", 4, names[i]);
+    }
+
+    void check_client() {
+        if (!fs::is_regular_file(config_.client)) throw Failure("client_missing", 3, "client");
+        if (options_.client && !fs::is_regular_file(config_.launcher)) throw Failure("program_missing", 3, "launcher");
         step("client-build", "Checking the client build");
         const auto hash = sha256_file(config_.client);
         const auto* build = find_client_build(hash);
@@ -324,10 +380,6 @@ private:
         if (build)
             emit_("\"event\":\"info\",\"id\":\"client-build\",\"build\":" + json_string(build->version),
                   std::string("Client ") + build->version);
-        const int ports[] = {ports_.tls, ports_.login, ports_.web, ports_.gateway, ports_.game};
-        const char* names[] = {"tls", "login", "web", "gateway", "game"};
-        for (int i = 0; i < 5; ++i)
-            if (!port_free(static_cast<uint16_t>(ports[i]))) throw Failure("port_in_use", 4, names[i]);
     }
 
     // The message tables come from the player's own game server and client. They
@@ -382,9 +434,9 @@ private:
         }
     }
 
-    void wait_for_port(uint16_t port, std::chrono::seconds limit, const char* id) {
+    void wait_for_port(uint16_t port, std::chrono::seconds limit, const char* id, uint32_t host = INADDR_LOOPBACK) {
         const auto end = std::chrono::steady_clock::now() + limit;
-        while (!listening(port)) {
+        while (!listening(port, host)) {
             if (stop_()) throw Failure("stopped", 0);
             if (std::chrono::steady_clock::now() > end) throw Failure("service_timeout", 6, id);
             std::this_thread::sleep_for(100ms);
@@ -392,7 +444,7 @@ private:
     }
 
     void start(const char* id, std::vector<fs::path> argv, std::map<std::string, std::string> env, uint16_t port,
-               std::chrono::seconds limit, fs::path cwd = {}) {
+               std::chrono::seconds limit, fs::path cwd = {}, uint32_t host = INADDR_LOOPBACK) {
         step(id, (std::string("Starting ") + id).c_str());
         Command command{std::move(argv), cwd.empty() ? config_.checkout : cwd, std::move(env),
                         logs_ / (std::string(id) + ".log")};
@@ -400,7 +452,7 @@ private:
         auto& child = *services_.back().child;
         const auto end = std::chrono::steady_clock::now() + limit;
         auto next = std::chrono::steady_clock::now() + 10s;
-        while (!listening(port)) {
+        while (!listening(port, host)) {
             if (!child.running()) throw Failure("service_failed", 6, id);
             if (stop_()) throw Failure("stopped", 0);
             if (std::chrono::steady_clock::now() > end) throw Failure("service_timeout", 6, id);
@@ -416,7 +468,9 @@ private:
     // names the client's process.
     unsigned long start_client() {
         const auto log = logs_ / "launcher.log";
-        Child launcher({{config_.launcher, "--server", "127.0.0.1", "--guard", "--login-gate", "--exe", config_.client},
+        // The client reaches this computer, or the host it joins, and nothing else.
+        const std::string server = host_ == INADDR_LOOPBACK ? "127.0.0.1" : address::format_ipv4(host_);
+        Child launcher({{config_.launcher, "--server", server, "--guard", "--login-gate", "--exe", config_.client},
                         config_.launcher.parent_path(), {}, log},
                        job_);
         const auto end = std::chrono::steady_clock::now() + 60s;
@@ -446,6 +500,7 @@ private:
     Emit emit_;
     Stop stop_;
     Ports ports_;
+    uint32_t host_ = INADDR_LOOPBACK;  // Where clients reach the servers.
     Config config_;
     fs::path logs_, tables_;
     std::string client_hash_;

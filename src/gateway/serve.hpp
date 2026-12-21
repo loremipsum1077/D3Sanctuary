@@ -3,6 +3,7 @@
 // game server, translating every message in both directions.
 #include "../play/process.hpp"
 #include "gateway.hpp"
+#include "../storage/storage.hpp"
 #include <atomic>
 #include <fstream>
 #include <iostream>
@@ -15,11 +16,13 @@
 namespace sanctuary::gateway {
 
 namespace fs = std::filesystem;
+namespace storage = sanctuary::storage;
 using play::Socket;
 
 struct Options {
-    fs::path console, pc, attributes, actors;
+    fs::path console, pc, attributes, actors, saves;  // saves: the data folder, to know whose hero is whose.
     uint16_t port = 6665, server = 6666;
+    uint32_t host = INADDR_LOOPBACK;  // Where clients reach it: this computer, or a private address of it.
 };
 
 // These attributes hold player numbers, and the PC allows more players.
@@ -89,6 +92,16 @@ inline void serve_client(Socket client, const Options& options, const Table& con
     }
     no_delay(server);
     Session session(console, pc, [&](const std::string& text) { out.line(text); }, actors);
+    if (!options.saves.empty())
+        session.account_of = [&options](int64_t hero) -> int64_t {
+            try {
+                storage::Saves saves(options.saves);
+                const auto found = saves.hero(hero);
+                return found ? found->account : 0;
+            } catch (const std::exception&) {
+                return 0;
+            }
+        };
     std::mutex lock;
     std::atomic<bool> stopped{false};
     auto stop = [&] {
@@ -153,7 +166,7 @@ inline int run(const Options& options) {
         for (int64_t number; lines >> number;) actors->insert(number);
     }
     const Socket listener = socket(AF_INET, SOCK_STREAM, 0);
-    const auto address = play::loopback(options.port);
+    const auto address = play::loopback(options.port, options.host);
 #ifndef _WIN32
     int reuse = 1;
     setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
@@ -161,7 +174,7 @@ inline int run(const Options& options) {
     if (!play::valid(listener) || bind(listener, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0 ||
         listen(listener, 16) != 0)
         throw std::runtime_error("cannot listen on the gateway port");
-    out.line("gateway: 127.0.0.1:" + std::to_string(options.port) + " to 127.0.0.1:" + std::to_string(options.server));
+    out.line("gateway: " + sanctuary::address::format_ipv4(options.host) + ":" + std::to_string(options.port) + " to 127.0.0.1:" + std::to_string(options.server));
     for (;;) {
         const Socket client = accept(listener, nullptr, nullptr);
         if (!play::valid(client)) continue;

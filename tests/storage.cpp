@@ -1,4 +1,5 @@
 // Synthetic tests for the SQLite saves. Fictional heroes only.
+#include "storage/accounts.hpp"
 #include "storage/storage.hpp"
 #include <atomic>
 #include <cstdio>
@@ -241,7 +242,59 @@ static void backups() {
     fs::remove_all(root);
 }
 
+static void accounts() {
+    namespace pw = sanctuary::storage::password;
+    // PBKDF2-HMAC-SHA256 test vector (RFC 7914, section 11).
+    const auto key = pw::pbkdf2("passwd", "salt", 1);
+    CHECK(pw::hex(key.data(), key.size()) == "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
+    const auto stored = pw::hash("open sesame", 1000);
+    CHECK(pw::verify("open sesame", stored));
+    CHECK(!pw::verify("open sesamE", stored));
+    CHECK(!pw::verify("open sesame", "pbkdf2-sha256$x$00$00"));
+    CHECK(pw::hash("open sesame", 1000) != stored);  // A new salt each time.
+
+    const auto root = scratch();
+    {
+        Accounts book(root);
+        // On its own PC any login opens the first account, made on demand.
+        const auto local = book.login("", "", false);
+        CHECK(local && book.get(*local)->name == "Local");
+        CHECK(book.login("nobody", "x", false) == local);
+        // Once friends may join, an account and its password are needed.
+        CHECK(!book.login("", "", true));
+        CHECK(!book.login("Local", "", true));  // No password yet.
+        const auto bryn = book.create("Bryn", "hunter2!");
+        CHECK(book.create("Cain") > 0);
+        CHECK(throws([&] { book.create("bryn"); }));  // Names ignore case.
+        CHECK(throws([&] { book.create(" Bryn"); }));
+        CHECK(throws([&] { book.create("Dara", "abc"); }));  // Too short.
+        CHECK(book.login("Bryn", "hunter2!", true) == bryn);
+        CHECK(book.login("bryn", "hunter2!", false) == bryn);
+        CHECK(!book.login("Bryn", "wrong", true));
+        CHECK(!book.login("Bryn", "wrong", false));  // A password is always checked.
+        CHECK(!book.login("Cain", "", true));
+        CHECK(book.login("Cain", "", false));
+        book.set_password(bryn, "");
+        CHECK(!book.find("Bryn")->has_password);
+        book.set_password(bryn, "newpass");
+        CHECK(book.login("Bryn", "newpass", true) == bryn);
+        book.rename(bryn, "Brynn");
+        CHECK(!book.find("Bryn") && book.find("Brynn"));
+        CHECK(throws([&] { book.rename(bryn, "Cain"); }));
+        // Deleting an account takes its heroes with it.
+        Saves saves(root);
+        saves.create_hero(hero(bryn, "Aldric"));
+        saves.create_hero(hero(*local, "Lyra"));
+        book.remove(bryn);
+        CHECK(!book.get(bryn));
+        CHECK(saves.heroes(bryn).empty() && saves.heroes(*local).size() == 1);
+        CHECK(book.list().size() == 2);
+    }
+    fs::remove_all(root);
+}
+
 int main() {
+    accounts();
     updater();
     heroes();
     sharing();

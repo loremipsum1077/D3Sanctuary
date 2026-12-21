@@ -427,6 +427,37 @@ class Management(unittest.TestCase):
         finally:
             db.close()
 
+    def account(self, code, rc, *args, password=None):
+        result = subprocess.run(
+            [EXE, "account", *args, "--json", "--data-dir", self.root] +
+            (["--password-stdin"] if password is not None else []),
+            input=(password + "\n") if password is not None else None,
+            capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, rc, result.stdout)
+        self.assertNotIn(password or "\x00", result.stdout)
+        return self.check(result.stdout.splitlines()[-1], "account", code, rc)
+
+    def test_accounts(self):
+        self.call("setup", "configured")
+        self.account("account_created", 0, "create", "--name", "Bryn", password="hunter2!")
+        self.account("account_exists", 4, "create", "--name", "bryn")
+        self.account("invalid_name", 2, "create", "--name", " ")
+        self.account("invalid_password", 2, "create", "--name", "Cain", password="abc")
+        self.account("account_created", 0, "create", "--name", "Cain")
+        self.call("heroes", "heroes_listed")
+        self.assertEqual([(a["name"], a["hasPassword"]) for a in self.event["accounts"]],
+                         [("Bryn", True), ("Cain", False)])
+        self.account("password_set", 0, "password", "--name", "Cain", password="swordfish")
+        self.account("password_removed", 0, "password", "--name", "Bryn", password="")
+        self.account("account_renamed", 0, "rename", "--name", "Cain", "--new-name", "Deckard")
+        self.account("account_exists", 4, "rename", "--name", "Deckard", "--new-name", "Bryn")
+        self.account("account_missing", 3, "delete", "--name", "Cain")
+        self.account("account_deleted", 0, "delete", "--name", "Bryn")
+        self.call("heroes", "heroes_listed")
+        self.assertEqual([(a["name"], a["hasPassword"]) for a in self.event["accounts"]], [("Deckard", True)])
+        self.account("invalid_arguments", 2, "rename", "--name", "Deckard")
+        self.call("heroes", "invalid_arguments", 2, "--name", "Deckard")
+
     def test_heroes(self):
         import sqlite3
         self.call("setup", "configured")
@@ -602,6 +633,14 @@ class Management(unittest.TestCase):
         self.call("play", "invalid_arguments", 2, "--port-base", "30000")
         self.call("play", "invalid_arguments", 2, "--no-client", "--port-base", "80")
         self.call("start", "invalid_arguments", 2, "--no-client")
+        # Friends join only at a private address, with the default ports.
+        for address in ("8.8.8.8", "127.0.0.1", "us.actual.battle.net", "192.168.1"):
+            self.call("play", "invalid_arguments", 2, "--host", address)
+            self.call("play", "invalid_arguments", 2, "--join", address)
+        self.call("play", "invalid_arguments", 2, "--host", "192.168.1.20", "--join", "192.168.1.21")
+        self.call("play", "invalid_arguments", 2, "--no-client", "--port-base", "30000", "--host", "192.168.1.20")
+        self.call("play", "invalid_arguments", 2, "--no-client", "--join", "192.168.1.20")
+        self.call("heroes", "invalid_arguments", 2, "--host", "192.168.1.20")
         self.play_setup(GameServer=str(self.root / "missing.exe"))
         self.call("play", "program_missing", 3)
         self.assertEqual(self.event["service"], "game")

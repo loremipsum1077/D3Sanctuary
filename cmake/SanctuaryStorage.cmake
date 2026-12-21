@@ -36,3 +36,7 @@ endif()
 target_compile_features(sanctuary_storage PUBLIC cxx_std_17)
 find_package(Threads REQUIRED)
 target_link_libraries(sanctuary_storage PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+if(WIN32)
+  # Account passwords take their salt from the system's random source (src/storage/password.hpp).
+  target_link_libraries(sanctuary_storage PUBLIC bcrypt)
+endif()

@@ -36,6 +36,13 @@ stops if a required client signature is missing. Use fictional login
 credentials and a separate scratch save. The server must provide its own local
 TLS and login responses; this launcher does not run a server.
 
+To join a friend's game, pass the host's private IPv4 address instead of
+`127.0.0.1` (home network ranges 10/8, 172.16/12 and 192.168/16, or 100.64/10
+for overlays such as Tailscale). That needs `--guard`: the guard then resolves
+the login hostnames to that address and allows connections to loopback and that
+one address only. Any other address is refused. `d3sanctuary play --join`
+does this for you ([playing with friends](../../docs/PLAY.md#playing-with-friends)).
+
 Without `--guard`, the launcher requires the login hostnames to resolve to
 loopback through a local hosts-file redirect. `--allow-missing-redirect` is only
 for a fully offline setup where those names do not resolve at all.

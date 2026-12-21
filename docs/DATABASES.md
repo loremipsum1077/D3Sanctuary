@@ -20,8 +20,11 @@ reads the player's own copy instead.
 
 ### Tables
 
-- `accounts`: one row per local account. Until the login screen can choose one, the servers use the
-  first account and create it as `Local`.
+- `accounts`: one row per local account. `password` is empty or a salted PBKDF2-SHA256 hash
+  (`pbkdf2-sha256$<iterations>$<salt>$<hash>`). The web login page picks the account by name. With an
+  empty name, or a name that has no account yet, it uses the first account, created as `Local`, unless
+  the login server runs with `--require-accounts`; then only a known account with the right password
+  gets in. Create and change accounts with `d3sanctuary account` ([management](MANAGEMENT.md)).
 - `heroes`: one row per hero. `progress` is the saved hero definition that the game server writes, kept
   as written. The other columns (name, class, flags, level, times) are copies for hero lists and tools.
   `level` is read from the digest inside `progress` on every save.

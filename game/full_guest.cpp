@@ -1,5 +1,5 @@
 // The guest side of the in-memory link, the connection object for the original
-// listener and the console party answers that describe the synthetic hero.
+// listener and the console party answers for the heroes in the game.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +40,7 @@ namespace {
 class MemoryConnection : public Console::GameNetwork::Connection {
 public:
     explicit MemoryConnection(std::shared_ptr<GuestLink> link) : link_(std::move(link)) {}
+    int slot() const { return link_->slot; }
     // The base class allocates from the console network library.
     static void* operator new(size_t size) { return std::malloc(size); }
     static void operator delete(void* memory) { std::free(memory); }
@@ -90,24 +91,41 @@ std::deque<std::shared_ptr<GuestLink>> pending_links;
 
 struct LogoutContextMessage { RequiredMessageHeader header; int32 context; };
 
-// The disposable hero. It exists only in this process.
-StoredHero stored{1, "Synthetic"};  // A zero type means a barbarian.
-std::string hero_store;
+// The party: up to four heroes in the one game of this process. Slot 0 leads,
+// and the game resumes where its hero stopped. Without saves, slot 0 holds a
+// disposable hero that exists only in this process.
+struct Member {
+    bool used = false;
+    StoredHero stored;
+    std::string store;  // The data folder its saves go to. Empty: none.
+    D3::Account::SavedDefinition* account = nullptr;
+    D3::Hero::SavedDefinition* hero = nullptr;
+};
+constexpr int kPartySize = 4;
+Member party[kPartySize];
 std::mutex hero_mutex;
-D3::Account::SavedDefinition* account;
-D3::Hero::SavedDefinition* hero;
 unsigned hero_saves;
 
-void create_hero() {
-    if (hero) return;
-    account = new D3::Account::SavedDefinition;
+void clear(Member& member) {
+    delete member.hero;
+    delete member.account;
+    member = Member();
+}
+
+// Build the definitions the server reads, from the save or from scratch.
+void create_hero(Member& member) {
+    if (member.hero) return;
+    const StoredHero& stored = member.stored;
+    member.account = new D3::Account::SavedDefinition;
+    D3::Account::SavedDefinition* account = member.account;
     if (stored.account.empty() ||
         !account->ParseFromArray(stored.account.data(), static_cast<int>(stored.account.size()))) {
         account->Clear();
         account->add_partitions()->set_partition_id(stored.hardcore ? ACCOUNT_PARTITION_HARDCORE
                                                                     : ACCOUNT_PARTITION_NORMAL);
     }
-    hero = new D3::Hero::SavedDefinition;
+    member.hero = new D3::Hero::SavedDefinition;
+    D3::Hero::SavedDefinition* hero = member.hero;
     if (!stored.progress.empty() &&
         hero->ParseFromArray(stored.progress.data(), static_cast<int>(stored.progress.size()))) return;
     hero->Clear();
@@ -122,9 +140,21 @@ void create_hero() {
     GBHandle handle(GB_HEROS, type);
     handle.Export(*hero->mutable_saved_attributes()->mutable_gb_handle());
 }
+
+// A synthetic hero for the in-process guests, when no save fills the slot.
+void ensure_synthetic(int slot) {
+    Member& member = party[slot];
+    if (member.used) return;
+    member.used = true;
+    member.stored = StoredHero{static_cast<uint64_t>(slot + 1), slot ? "Companion" : "Synthetic"};
+    create_hero(member);
+}
+
+int slot_of(Console::GameNetwork::ConnectionRef connection);
 }  // namespace
 
-// The party used to know who sits behind a connection. One guest is enough here.
+// The party used to know who sits behind a connection. Each connection here
+// carries the slot it was given when its client named a hero.
 namespace Console::Online {
 GameNetwork::ConnectionRef GameGetServerPendingConnection() {
     std::lock_guard lock(pending_mutex);
@@ -134,50 +164,68 @@ GameNetwork::ConnectionRef GameGetServerPendingConnection() {
     return GameNetwork::ConnectionRef(new MemoryConnection(std::move(link)));
 }
 
-int32 PartyFindPlayer(GameNetwork::ConnectionRef, int32, BOOL& primary, BOOL& guest, BOOL& local, char* name,
-                      uint32 size) {
-    primary = TRUE;
+int32 PartyFindPlayer(GameNetwork::ConnectionRef connection, int32, BOOL& primary, BOOL& guest, BOOL& local,
+                      char* name, uint32 size) {
+    const int slot = slot_of(connection);
+    std::lock_guard lock(hero_mutex);
+    if (slot < 0 || slot >= kPartySize || !party[slot].used) return -1;
+    primary = TRUE;  // Every player signed in on their own computer.
     guest = FALSE;
-    local = FALSE;  // A remote player gets the original movement checks.
-    if (name) strcpy_s(name, size, "Guest");
-    return 0;
+    local = FALSE;   // A remote player gets the original movement checks.
+    if (name) strcpy_s(name, size, party[slot].stored.name.c_str());
+    return slot;
 }
 
 BOOL PartyGetPlayerAccountAndHero(int32 index, D3::Account::SavedDefinition* account_out,
                                   D3::Hero::SavedDefinition* hero_out) {
     std::lock_guard lock(hero_mutex);
-    // The game asks for the hero it resumes with the number 255.
-    if ((index && index != 0xff) || !hero) return FALSE;
-    if (account_out) *account_out = *account;
-    if (hero_out) *hero_out = *hero;
+    // The game asks for the hero it resumes with the number 255: the leader's.
+    if (index == 0xff) index = 0;
+    if (index < 0 || index >= kPartySize || !party[index].hero) return FALSE;
+    if (account_out) *account_out = *party[index].account;
+    if (hero_out) *hero_out = *party[index].hero;
     return TRUE;
 }
 
-// The original save path hands the hero back here. Keep it for the next join.
-void PartyUpdateCachedRemotePlayerAccountAndHero(int32, OnlineService::HeroId,
+// The original save path hands each hero back here. Keep it for the next join
+// and write it to the saves.
+void PartyUpdateCachedRemotePlayerAccountAndHero(int32 index, OnlineService::HeroId,
                                                  const D3::Account::SavedDefinition& account_in,
                                                  const D3::Hero::SavedDefinition& hero_in) {
     std::lock_guard lock(hero_mutex);
-    if (!hero) return;
-    *account = account_in;
-    *hero = hero_in;
+    if (index < 0 || index >= kPartySize || !party[index].hero) return;
+    Member& member = party[index];
+    *member.account = account_in;
+    *member.hero = hero_in;
     // The server writes the whole name buffer. Restore the stored identity.
-    hero->mutable_digest()->set_hero_name(stored.name.c_str());
-    hero->mutable_digest()->mutable_hero_id()->set_id_low(stored.id);
+    member.hero->mutable_digest()->set_hero_name(member.stored.name.c_str());
+    member.hero->mutable_digest()->mutable_hero_id()->set_id_low(member.stored.id);
     ++hero_saves;
-    if (hero_store.empty()) return;
-    stored.progress.resize(hero->ByteSize());
-    stored.account.resize(account->ByteSize());
-    const bool ok = hero->SerializeToArray(stored.progress.data(), static_cast<int>(stored.progress.size())) &&
-                    account->SerializeToArray(stored.account.data(), static_cast<int>(stored.account.size())) &&
-                    write_stored_hero(hero_store, stored);
+    if (member.store.empty()) return;
+    StoredHero& stored = member.stored;
+    stored.progress.resize(member.hero->ByteSize());
+    stored.account.resize(member.account->ByteSize());
+    const bool ok =
+        member.hero->SerializeToArray(stored.progress.data(), static_cast<int>(stored.progress.size())) &&
+        member.account->SerializeToArray(stored.account.data(), static_cast<int>(stored.account.size())) &&
+        write_stored_hero(member.store, stored);
     std::printf("heroes: id=%llu level=%d saved=%d\n", static_cast<unsigned long long>(stored.id),
-                hero->digest().level(), ok);
+                member.hero->digest().level(), ok);
     std::fflush(stdout);
 }
 
-BOOL PartyIsPlayerAndHeroStillPresent(int32, OnlineService::HeroId) { return TRUE; }
+BOOL PartyIsPlayerAndHeroStillPresent(int32 index, OnlineService::HeroId) {
+    std::lock_guard lock(hero_mutex);
+    return index >= 0 && index < kPartySize && party[index].used;
+}
 }  // namespace Console::Online
+
+namespace {
+int slot_of(Console::GameNetwork::ConnectionRef connection) {
+    Console::GameNetwork::Connection* base = connection;
+    return base ? static_cast<MemoryConnection*>(base)->slot() : -1;
+}
+}  // namespace
 
 unsigned guest_hero_saves() {
     std::lock_guard lock(hero_mutex);
@@ -187,38 +235,82 @@ unsigned guest_hero_saves() {
 void queue_link(std::shared_ptr<GuestLink> link) {
     {
         std::lock_guard lock(hero_mutex);
-        create_hero();
+        if (link->slot < 0) link->slot = 0;
+        ensure_synthetic(link->slot);
     }
     std::lock_guard lock(pending_mutex);
     pending_links.push_back(std::move(link));
 }
 
-bool select_hero(const std::string& store, unsigned long long id) {
-    std::lock_guard lock(hero_mutex);
+int join_party(const std::string& store, unsigned long long id, std::string& why) {
     StoredHero found;
-    if (!read_stored_hero(store, id, found)) return false;
-    stored = std::move(found);
-    hero_store = store;
-    delete hero;
-    delete account;
-    hero = nullptr;
-    account = nullptr;
-    create_hero();
-    return true;
+    if (!read_stored_hero(store, id, found)) {
+        why = "unknown hero";
+        return -1;
+    }
+    std::lock_guard lock(hero_mutex);
+    int free = -1;
+    for (int slot = kPartySize - 1; slot >= 0; --slot) {
+        const Member& member = party[slot];
+        if (!member.used) {
+            free = slot;
+            continue;
+        }
+        if (member.stored.id == found.id) {
+            why = "this hero is already in the game";
+            return -1;
+        }
+        // The game's mode follows its first hero; the original refuses a mix.
+        if (member.stored.hardcore != found.hardcore) {
+            why = found.hardcore ? "a hardcore hero cannot join a normal game" : "only hardcore heroes can join this game";
+            return -1;
+        }
+    }
+    if (free < 0) {
+        why = "the game is full";
+        return -1;
+    }
+    Member& member = party[free];
+    member.used = true;
+    member.stored = std::move(found);
+    member.store = store;
+    create_hero(member);
+    return free;
+}
+
+void leave_party(int slot) {
+    std::lock_guard lock(hero_mutex);
+    if (slot >= 0 && slot < kPartySize) clear(party[slot]);
+}
+
+int party_count() {
+    std::lock_guard lock(hero_mutex);
+    return static_cast<int>(std::count_if(std::begin(party), std::end(party), [](const Member& m) { return m.used; }));
+}
+
+bool select_hero(const std::string& store, unsigned long long id) {
+    for (int slot = 0; slot < kPartySize; ++slot) leave_party(slot);
+    std::string why;
+    return join_party(store, id, why) == 0;
 }
 
 bool hero_is_hardcore() {
     std::lock_guard lock(hero_mutex);
-    return stored.hardcore;
+    for (const Member& member : party)
+        if (member.used) return member.stored.hardcore;
+    return false;
 }
 
 Guest::~Guest() { drop(); }
 
-void Guest::connect() {
+void Guest::connect(int slot) {
     drop();
     *this = Guest();
     link_ = std::make_shared<GuestLink>();
+    link_->slot = slot;
     queue_link(link_);
+    std::lock_guard lock(hero_mutex);
+    name_ = party[slot].stored.name;
 }
 
 void Guest::drop() {
@@ -344,7 +436,10 @@ void Guest::receive(int type, const void* message) {
     case SMSG_FINISHED_GAME_SETUP_DONE: setup_done = true; break;
     case SMSG_NEW_PLAYER: {
         const auto& added = *static_cast<const NewPlayerMessage*>(message);
-        hero = added.usHeroName;
+        const std::string name = added.usHeroName;
+        players.insert(name);
+        if (!name_.empty() && name != name_) break;  // Someone else in the game.
+        hero = name;
         player = added.nPlayerIndex;
         actor = static_cast<unsigned>(added.ann);
         break;
