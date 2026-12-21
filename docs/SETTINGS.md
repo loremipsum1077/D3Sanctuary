@@ -13,7 +13,7 @@ Only the settings in [src/play/settings.hpp](../src/play/settings.hpp) can be ch
 | Group | Settings |
 |---|---|
 | season | `season` (season number), `seasonState` (0 not started, 1 running, 2 ended) |
-| event | `darkening` (Darkening of Tristram: -1 by the calendar, 0 announced, 1 running), `communityEvent` (turns the buffs below on), `communityEventSeasonOnly` |
+| event | `darkening` (Darkening of Tristram: -1 by the calendar, 0 announced, 1 running; its portal is in the centre of the Old Ruins in Adventure Mode), `anniversaryBuff` (the anniversary experience and magic find buff), `communityEvent` (turns the buffs below on), `communityEventSeasonOnly` |
 | buff | `bonusExperience`, `bonusGold`, `bonusLegendary` (whole percents), `doubleGoblins`, `doubleBountyBags`, `doubleBloodShards`, `doubleRiftKeystones`, `royalGrandeur`, `legacyOfNightmares` |
 | theme | Season themes: `triunesWill`, `pandemonium`, `kanaiPowers`, `trialsOfTempests`, `shadowClones`, `fourthCubeSlot`, `etherealItems`, `soulShards`, `swarmRifts`, `sanctifiedItems`, `darkAlchemy`, `paragonCap`, `nestedRifts` |
 
