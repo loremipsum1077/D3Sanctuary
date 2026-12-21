@@ -29,6 +29,8 @@ $studio = if (Test-Path -LiteralPath $finder) {
         Select-Object -First 1
 }
 if (!$studio) { Stop-Build 'Install Visual Studio 2022 or its Build Tools with "Desktop development with C++".' }
+# A stray quote in PATH breaks vcvars64.bat, which also expects vswhere.exe on it.
+$env:PATH = $env:PATH.Replace('"', '') + ';' + (Split-Path -Parent $finder)
 $setup = Join-Path $studio 'VC\Auxiliary\Build\vcvars64.bat'
 foreach ($line in cmd /d /c "`"$setup`" >nul && set") {
     $name, $value = $line -split '=', 2

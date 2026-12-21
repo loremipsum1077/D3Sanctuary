@@ -38,4 +38,5 @@ repository nor one of the three programs, and any program that holds a home fold
 3. The workflow makes a **draft** release. Read its notes, try the zip, then publish it by hand.
 4. Point TownPortal at the tagged commit, so that its bundled server matches this package.
 
-`./tools/New-Package.ps1` makes the same zip in `dist` on a PC with Visual Studio, Python and PowerShell 7.
+`./tools/New-Package.ps1` makes the same zip in `dist` on a PC with Visual Studio, and with CMake and
+Python on the path.
