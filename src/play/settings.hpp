@@ -34,6 +34,8 @@ inline const Setting kSettings[] = {
      "Season state: 0 not started, 1 running, 2 ended"},
     {"darkening", "OnlineService.AnniversaryEvent.Status", Kind::Number, -1, -1, 1, "event",
      "Darkening of Tristram: -1 by the calendar (January), 0 announced, 1 running"},
+    {"anniversaryBuff", "Perk.AnniversaryEnabled", Kind::Toggle, 0, 0, 1, "event",
+     "Anniversary buff (the experience and magic find bonus of the Darkening of Tristram)"},
     {"communityEvent", "Perk.CommunityEventEnabled", Kind::Toggle, 0, 0, 1, "event", "Community event buffs"},
     {"communityEventSeasonOnly", "Perk.CommunityEventSeasonOnly", Kind::Toggle, 0, 0, 1, "event",
      "Community event buffs for seasonal heroes only"},
