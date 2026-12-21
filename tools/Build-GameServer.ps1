@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $simdeUrl = 'https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.zip'
-$simdeHash = 'SIMDE_HASH'
+$simdeHash = '05B905858FA2FE318A13936FB3854038FF3A0830C643CD4E1E488A5359C6FB78'
 
 function Stop-Build([string]$text) {
     Write-Host $text -ForegroundColor Yellow
