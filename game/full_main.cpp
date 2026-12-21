@@ -23,6 +23,7 @@
 #include "X/Server/SWorld.h"
 #include "X/Server/SGameManager.h"
 #include "X/Sigma/Sigma.h"
+#include "X/Sigma/DataStructures/XVar.h"
 #include "full_files.hpp"
 #include "full_guest.hpp"
 #include "full_heroes.hpp"
@@ -33,6 +34,7 @@
 #include "full_utf8.hpp"
 
 void CmdLineParse(LPCSTR commandLine);
+XVarRegistry* XVarGetDefaultRegistry();
 void InitializeFilesNX64(const char* mount, bool readOnly);
 void InitializeTimeNX64();
 BOOL AppInitialize();
@@ -400,12 +402,43 @@ bool serve(int port, const std::string& store) {
     }
 }
 
+// Print each setting as the game now holds it. False when a name is unknown.
+bool report_settings(const std::string& settings) {
+    XVarRegistry* registry = XVarGetDefaultRegistry();
+    bool known = true;
+    size_t at = 0;
+    while (at < settings.size()) {
+        size_t end = settings.find(' ', at);
+        if (end == std::string::npos) end = settings.size();
+        const std::string pair = settings.substr(at, end - at);
+        at = end + 1;
+        const size_t equal = pair.find('=');
+        if (pair.empty() || equal == std::string::npos) continue;
+        const std::string name = pair.substr(0, equal);
+        XVarBase* var = registry ? registry->FindVar(name.c_str()) : nullptr;
+        if (!var) {
+            std::printf("settings: unknown %s\n", name.c_str());
+            known = false;
+            continue;
+        }
+        std::printf("settings: %s=%s\n", name.c_str(), var->ToString().c_str());
+    }
+    std::fflush(stdout);
+    return known;
+}
+
 bool boot(uint32 ticks) {
     stage("clock");
     InitializeTimeNX64();
     stage("files");
     InitializeFilesNX64("data", true);
-    CmdLineParse("");
+    // D3_SETTINGS holds the game's own settings as "Name=value" pairs separated
+    // by spaces, such as "OnlineService.Season.Num=30 Perk.CommunityEventEnabled=1".
+    // The original read the same form from its command line. d3sanctuary builds
+    // it from an allow list (src/play/settings.hpp).
+    const std::string settings = environment("D3_SETTINGS");
+    CmdLineParse(settings.c_str());
+    if (!report_settings(settings)) return fail("an unknown setting in D3_SETTINGS");
     const std::string replace = environment("D3_REPLACE");
     if (!replace.empty()) {
         const int count = use_replacements(replace.c_str());

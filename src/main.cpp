@@ -4,6 +4,7 @@
 #include "tls/schannel.hpp"
 #include "../bgs/server.hpp"
 #include "storage/accounts.hpp"
+#include "play/settings.hpp"
 #include "storage/storage.hpp"
 #include "definitions/registry.hpp"
 #include "world.hpp"
@@ -72,6 +73,7 @@ struct Output {
     std::string bug_report; // The file name that bugreport wrote.
     std::string heroes;     // The accounts array that heroes lists, already JSON.
     int64_t account_id = 0; // The account an account command changed.
+    std::string settings;   // The settings array that settings lists, already JSON.
 
     int report(const char* code, int result, const char* state = "unknown",
                const SimulationResult* run = nullptr) const {
@@ -100,6 +102,7 @@ struct Output {
             if (!service.empty()) std::cout << R"(,"service":")" << service << '"';
             if (!bug_report.empty()) std::cout << R"(,"report":")" << bug_report << '"';
             if (command == "heroes" && result == 0) std::cout << R"(,"accounts":)" << heroes;
+            if (command == "settings" && result == 0) std::cout << R"(,"settings":)" << settings;
             if (account_id) std::cout << R"(,"accountId":)" << account_id;
             if (run)
                 std::cout << ",\"ticks\":" << run->ticks << ",\"players\":" << run->players
@@ -493,8 +496,73 @@ int change_account(Output& out, const fs::path& root, const AccountRequest& requ
     return out.report("account_deleted", 0);
 }
 
+// Seasons and events: list the allowed settings, or change some of them. They
+// take effect the next time the game server starts.
+struct SettingsRequest {
+    std::vector<std::pair<std::string, std::string>> set;  // --set id=value
+    std::vector<std::string> reset;                        // --reset id
+    bool flags = false;
+};
+
+int change_settings(Output& out, const fs::path& root, const SettingsRequest& request) {
+    namespace settings = sanctuary::settings;
+    settings::Values values;
+    try {
+        values = settings::load(root);
+    } catch (const settings::Invalid&) {
+        if (request.reset.empty() || request.reset.front() != "all") return out.report("settings_invalid", 5);
+    }
+    for (const auto& id : request.reset) {
+        if (id == "all") {
+            values.clear();
+            continue;
+        }
+        if (!settings::find(id)) return out.report("unknown_setting", 2);
+        values.erase(id);
+    }
+    for (const auto& [id, text] : request.set) {
+        const auto* setting = settings::find(id);
+        if (!setting) return out.report("unknown_setting", 2);
+        const auto value = settings::parse_value(*setting, text);
+        if (!value) return out.report("invalid_setting_value", 2);
+        if (*value == setting->fallback) values.erase(id);
+        else values[id] = *value;
+    }
+    if (request.flags) {
+        try {
+            settings::save(root, values);
+        } catch (const std::exception&) {
+            return out.report("storage_error", 5);
+        }
+    }
+    out.settings = "[";
+    bool first = true;
+    for (const auto& setting : settings::kSettings) {
+        const auto found = values.find(setting.id);
+        const int value = found == values.end() ? setting.fallback : found->second;
+        const char* kind = setting.kind == settings::Kind::Toggle ? "toggle"
+                           : setting.kind == settings::Kind::Percent ? "percent" : "number";
+        if (!first) out.settings += ',';
+        first = false;
+        out.settings += std::string("{\"id\":\"") + setting.id + "\",\"group\":\"" + setting.group +
+                        "\",\"kind\":\"" + kind + "\",\"value\":" + std::to_string(value) + ",\"default\":" +
+                        std::to_string(setting.fallback) + ",\"low\":" + std::to_string(setting.low) +
+                        ",\"high\":" + std::to_string(setting.high) + ",\"label\":\"" +
+                        Output::escape(setting.label) + "\"}";
+    }
+    out.settings += "]";
+    const char* code = request.flags ? "settings_saved" : "settings_listed";
+    if (!out.json) {
+        out.report(code, 0);
+        std::cout << out.settings << std::endl;
+        return 0;
+    }
+    return out.report(code, 0);
+}
+
 int manage(Output& out, const fs::path& root, bool synthetic, const std::string& backup,
-           const sanctuary::play::Options& options, const AccountRequest& account) {
+           const sanctuary::play::Options& options, const AccountRequest& account,
+           const SettingsRequest& settings_request) {
     const auto& command = out.command;
     const auto marker = root / "management-v1";
     const auto instance = root / "instance.lock";
@@ -515,6 +583,8 @@ int manage(Output& out, const fs::path& root, bool synthetic, const std::string&
         return list_heroes(out, root);
     if (command == "account")
         return change_account(out, root, account);
+    if (command == "settings")
+        return change_settings(out, root, settings_request);
     if (command == "start" && !synthetic)
         return out.report("runtime_unavailable", 3);
 
@@ -688,6 +758,7 @@ int main(int argc, char** argv) {
         bool play_flags = false;
         AccountRequest account;
         bool account_flags = false;
+        SettingsRequest settings_request;
         for (int i = 1; i < argc; ++i) {
             const fs::path arg(argv[i]);
             if (arg == "--json" && !out.json) out.json = true;
@@ -742,13 +813,22 @@ int main(int argc, char** argv) {
             }
             else if (arg == "--password-stdin" && !account.password_stdin)
                 account.password_stdin = account_flags = true;
+            else if ((arg == "--set" || arg == "--reset") && i + 1 < argc) {
+                const auto u8 = fs::path(argv[++i]).u8string();
+                const std::string value(u8.begin(), u8.end());
+                settings_request.flags = true;
+                if (arg == "--reset") settings_request.reset.push_back(value);
+                else if (const auto equal = value.find('='); equal != std::string::npos && equal > 0)
+                    settings_request.set.emplace_back(value.substr(0, equal), value.substr(equal + 1));
+                else invalid = true;
+            }
             else if (arg == "--data-dir" && root.empty() && i + 1 < argc
                      && fs::path(argv[i + 1]).native().find(fs::path("--").native()) != 0)
                 root = argv[++i];
             else if (out.command == "unknown" &&
                      (arg == "data" || arg == "simulate" || arg == "doctor" || arg == "setup" || arg == "start" ||
                       arg == "status" || arg == "stop" || arg == "backup" || arg == "restore" || arg == "play" || arg == "bugreport" ||
-                      arg == "heroes" || arg == "account"))
+                      arg == "heroes" || arg == "account" || arg == "settings"))
                 out.command = arg.string();
             else invalid = true;
         }
@@ -757,6 +837,7 @@ int main(int argc, char** argv) {
         if ((out.command == "restore") != !backup.empty()) invalid = true;
         if (play_flags && out.command != "play") invalid = true;
         if (account_flags && out.command != "account") invalid = true;
+        if (settings_request.flags && out.command != "settings") invalid = true;
         if (out.command == "account") {
             const auto& a = account.action;
             if (a.empty() || account.name.empty() || (a == "rename") != !account.new_name.empty() ||
@@ -783,12 +864,13 @@ int main(int argc, char** argv) {
                              "[--any-client] [--host ADDRESS | --join ADDRESS]\n"
                              "       d3sanctuary bugreport|heroes --data-dir DIR [--json]\n"
                              "       d3sanctuary account create|password|rename|delete --data-dir DIR --name NAME "
-                             "[--new-name NAME] [--password-stdin] [--json]\n";
+                             "[--new-name NAME] [--password-stdin] [--json]\n"
+                             "       d3sanctuary settings --data-dir DIR [--set ID=VALUE]... [--reset ID|all]... [--json]\n";
             return out.report("invalid_arguments", 2);
         }
         if (out.command == "data") return inspect_data(out, root, key);
         options.root = root;
-        return manage(out, root, synthetic, backup, options, account);
+        return manage(out, root, synthetic, backup, options, account, settings_request);
     } catch (const std::exception&) {
         if (out.command == "data") return out.report("invalid_provider", 5);
         if (out.command == "simulate") return out.report("simulation_failed", 6);

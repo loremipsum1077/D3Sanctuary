@@ -1,6 +1,7 @@
 // The gateway with made-up tables, the same checks as tools/test_pc_gateway.py.
 #include "gateway/gateway.hpp"
 #include "play/private_address.hpp"
+#include "play/settings.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -66,6 +67,20 @@ Table::Message decode(const Table& table, const std::string& framed) {
 }  // namespace
 
 int main() {
+    {  // Seasons and events reach the game server only through the allow list.
+        using namespace sanctuary::settings;
+        CHECK(environment({}).empty());
+        CHECK(environment({{"bonusExperience", 150}, {"season", 30}, {"darkening", -1}}) ==
+              "OnlineService.Season.Num=30 OnlineService.AnniversaryEvent.Status=-1 Perk.CommunityEventXP=1.50");
+        CHECK(environment({{"bonusGold", 5}}) == "Perk.CommunityEventGoldFind=0.05");
+        const Setting& season = *find("season");
+        CHECK(parse_value(season, "30") == 30 && !parse_value(season, "0") && !parse_value(season, "100") &&
+              !parse_value(season, "3x") && !parse_value(season, "") && !parse_value(season, "-"));
+        CHECK(parse_value(*find("darkening"), "-1") == -1 && !find("Perk.CommunityEventEnabled"));
+        for (const auto& setting : kSettings)
+            CHECK(setting.fallback >= setting.low && setting.fallback <= setting.high &&
+                  std::string(setting.game).find(' ') == std::string::npos);
+    }
     {  // Only private IPv4 addresses can host friends.
         using namespace sanctuary::address;
         uint32_t a = 0;
