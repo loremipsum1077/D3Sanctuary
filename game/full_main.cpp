@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <initializer_list>
+#include <map>
 #include <string>
 #include "BlizzardCore/Include/Blizzard/Lock.h"
 #include "X/Common/ActorCommon.h"
@@ -199,6 +201,66 @@ bool visit(SGameID game, bool ask) {
     return true;
 }
 
+int players_in_game(SGameID game) {
+    return inside(game, [] {
+        int count = 0;
+        for (const Player* player = PlayerGetFirstInGame(); player; player = PlayerGetNextInGame(player)) ++count;
+        return count;
+    });
+}
+
+// Poll every guest, so that no link fills up while another one is awaited.
+template <class Done>
+bool wait_all(std::initializer_list<Guest*> guests, Done done, int milliseconds = 30000) {
+    for (int waited = 0; waited < milliseconds; waited += 5) {
+        for (Guest* guest : guests)
+            if (guest->connected() && !guest->poll()) return fail("a guest could not read a message");
+        if (done()) return true;
+        pump_loading();
+    }
+    return false;
+}
+
+// Two heroes in one game: the second joins while the first plays, each sees
+// the other, then one asks to leave and the other drops its connection.
+bool visit_together(SGameID game) {
+    Guest first, second;
+    stage("pair first");
+    first.connect(0);
+    first.join();
+    if (!wait_all({&first}, [&] { return first.setup || first.quit; }) || !first.setup)
+        return fail("the first guest was not admitted");
+    first.finish_setup();
+    if (!wait_all({&first}, [&] { return first.setup_done && first.placed; }))
+        return fail("the first guest was not placed in the world");
+    first.finish_loading();
+    stage("pair second");
+    second.connect(1);
+    second.join();
+    if (!wait_all({&first, &second}, [&] { return second.setup || second.quit; }) || !second.setup)
+        return fail("the second guest was not admitted");
+    second.finish_setup();
+    if (!wait_all({&first, &second}, [&] { return second.setup_done && second.placed; }))
+        return fail("the second guest was not placed in the world");
+    second.finish_loading();
+    const bool met = wait_all({&first, &second}, [&] {
+        return first.players.size() >= 2 && second.players.size() >= 2;
+    }, 5000);
+    std::printf("pair: players=%d first=%s#%d sees=%zu second=%s#%d sees=%zu\n", players_in_game(game),
+                first.hero.c_str(), first.player, first.players.size(), second.hero.c_str(), second.player,
+                second.players.size());
+    if (players_in_game(game) != 2) return fail("the game does not hold both heroes");
+    if (first.player == second.player) return fail("both heroes got the same player slot");
+    if (!met) return fail("the guests did not see each other");
+    stage("pair leave");
+    first.leave();
+    second.drop();
+    if (!wait_all({&first, &second}, [&] { return players_in_game(game) == 0; }))
+        return fail("a hero stayed behind");
+    std::printf("pair: left saves=%u\n", guest_hero_saves());
+    return true;
+}
+
 // Create a game and wait until its starting world runs.
 bool start_game(SGameID& game, uint32 seed, uint32 ticks) {
     stage("SGameInitializeGame");
@@ -245,10 +307,11 @@ void end_game() {
     SGameManager::DisposeGames();
 }
 
-// Keep a recent save, in case this process stops during a game.
+// Keep a recent save of every hero, in case this process stops during a game.
 void save_players(SGameID game) {
     inside(game, [] {
-        if (Player* player = PlayerGetFirstInGame(); player && ACDTryToGet(player->idPlayerACD)) {
+        for (Player* player = PlayerGetFirstInGame(); player; player = PlayerGetNextInGame(player)) {
+            if (!ACDTryToGet(player->idPlayerACD)) continue;
             SHero::PlayerSaveData data;
             if (SHero::Save(*player, data, 0))
                 Console::Online::PartyUpdateCachedRemotePlayerAccountAndHero(
@@ -258,7 +321,17 @@ void save_players(SGameID game) {
     });
 }
 
-// Each client gets a new game, which resumes where its hero stopped.
+// Whether the player of a party slot is still in the game.
+bool seated(SGameID game, int slot) {
+    return inside(game, [slot] {
+        for (const Player* player = PlayerGetFirstInGame(); player; player = PlayerGetNextInGame(player))
+            if (player->nPlayerIndex == slot) return true;
+        return false;
+    });
+}
+
+// Up to four clients share one game. It starts with the first client, resumes
+// where that hero stopped and ends when the last one has left.
 bool serve(int port, const std::string& store) {
     stage("serve");
     if (store.empty()) return fail("set D3_DATA_DIR to the folder of the saves, as for the login server");
@@ -267,35 +340,63 @@ bool serve(int port, const std::string& store) {
         return fail("cannot listen on the loopback port");
     std::printf("loopback: listening port=%d\n", port);
     std::fflush(nullptr);
+    using clock = std::chrono::steady_clock;
+    const auto minute = std::chrono::minutes(1);
+    SGameID game{};
+    bool running = false;
+    auto next_save = clock::now();
+    std::map<int, clock::time_point> leaving;  // Slots whose client left, until their hero is out.
     for (;;) {
-        unsigned long long hero = 0;
         pump_loading();
-        if (!accept_loopback(hero)) continue;
-        std::printf("loopback: client connected hero=%llu\n", hero);
-        std::fflush(nullptr);
-        if (!select_hero(store, hero)) {
-            std::puts("loopback: unknown hero");
-            close_loopback();
+        Arrival arrival;
+        while (accept_loopback(arrival)) {
+            std::printf("loopback: client connected hero=%llu\n", arrival.hero);
+            std::string why;
+            const int slot = join_party(store, arrival.hero, why);
+            if (slot < 0) {
+                std::printf("loopback: refused hero=%llu: %s\n", arrival.hero, why.c_str());
+                std::fflush(nullptr);
+                refuse_loopback(arrival.client);
+                continue;
+            }
+            if (!running) {
+                if (!start_game(game, static_cast<uint32>(_time64(nullptr)), 1)) return false;
+                stage("serve");
+                running = true;
+                next_save = clock::now() + minute;
+            }
+            queue_link(admit_loopback(arrival.client, slot));
+            std::printf("loopback: joined hero=%llu slot=%d players=%d\n", arrival.hero, slot, party_count());
+            std::fflush(nullptr);
+        }
+        for (const int slot : pump_loopback()) {
+            std::printf("loopback: client left slot=%d\n", slot);
+            std::fflush(nullptr);
+            leaving[slot] = clock::now();
+        }
+        // The server saves a hero after it notices the lost connection.
+        for (auto it = leaving.begin(); it != leaving.end();) {
+            if (running && seated(game, it->first)) {
+                if (clock::now() - it->second > minute) return fail("the hero stayed behind");
+                ++it;
+                continue;
+            }
+            leave_party(it->first);
+            it = leaving.erase(it);
+        }
+        if (!running) continue;
+        if (!loopback_clients() && leaving.empty()) {
+            end_game();
+            running = false;
+            for (int slot = 0; slot < 4; ++slot) leave_party(slot);
+            std::puts("loopback: game ended, everyone left");
+            std::fflush(nullptr);
             continue;
         }
-        SGameID game;
-        if (!start_game(game, static_cast<uint32>(_time64(nullptr)), 1)) return false;
-        stage("serve");
-        queue_link(link_loopback());
-        const auto minute = std::chrono::minutes(1);
-        auto next_save = std::chrono::steady_clock::now() + minute;
-        while (pump_loopback()) {
-            pump_loading();
-            if (std::chrono::steady_clock::now() < next_save) continue;
+        if (clock::now() >= next_save) {
             save_players(game);
             next_save += minute;
         }
-        // The server saves the hero after it notices the lost connection.
-        for (int wait = 0; wait < 4000 && standing(game).present; ++wait) pump_loading();
-        if (standing(game).present) return fail("the hero stayed behind");
-        end_game();
-        std::puts("loopback: client left");
-        std::fflush(nullptr);
     }
 }
 
@@ -346,6 +447,7 @@ bool boot(uint32 ticks) {
     const int visits = std::max(2, std::atoi(environment("D3_GUEST_VISITS").c_str()));
     for (int i = 0; i < visits; ++i)
         if (!visit(game, i % 2 == 0)) return false;
+    if (!visit_together(game)) return false;
     if (!replace.empty()) std::printf("replacements: used=%zu\n", replacements_used());
     stage("shutdown");
     end_game();

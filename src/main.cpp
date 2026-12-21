@@ -601,13 +601,14 @@ int gateway_main(int argc, Char** argv) {
         else if (arg == "--pc") options.pc = value;
         else if (arg == "--attributes") options.attributes = value;
         else if (arg == "--actors") options.actors = value;
+        else if (arg == "--data-dir" && value.is_absolute()) options.saves = value;
         else if (arg == "--port") valid = valid && port(value, options.port);
         else if (arg == "--server") valid = valid && port(value, options.server);
         else valid = false;
     }
     if (!valid || options.console.empty() || options.pc.empty() || options.attributes.empty()) {
         std::cout << "Usage: d3sanctuary gateway --console TABLE --pc TABLE --attributes FastAttributeDefs.inc "
-                     "[--actors FILE] [--port 6665] [--server 6666]" << std::endl;
+                     "[--actors FILE] [--data-dir ABSOLUTE_DIR] [--port 6665] [--server 6666]" << std::endl;
         return 2;
     }
     try {

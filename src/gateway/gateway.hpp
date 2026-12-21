@@ -25,7 +25,7 @@ constexpr uint32_t kLimit = 1u << 20;
 constexpr int64_t kBounded = 1 << 4, kVariableCount = 1 << 3, kFloat16 = 1 << 7;
 constexpr int kJoinPc = 16, kJoinConsole = 18, kVersions = 20, kEstablished = 41, kNewPlayer = 46;
 constexpr int kPreloadActor = 5, kEnterActor = 63, kLeaveActor = 64;
-constexpr int64_t kLoginAccount = 1;  // The only game account of the login server in bgs.
+constexpr int64_t kLoginAccount = 1;  // The first account, when the saves are not known.
 
 // Console numbers of messages that only the console client handles, such as
 // saving on the device. The PC client ends the game when it gets one of them.
@@ -668,6 +668,9 @@ public:
         : console_(console), pc_(pc), log_(std::move(log)), actors_(std::move(actors)), down_(console, pc),
           up_(pc, console) {}
 
+    // The account that owns a hero, or 0 when unknown.
+    std::function<int64_t(int64_t)> account_of;
+
     // A message from its field places after the header.
     std::string message(const Table& table, int number, const std::map<size_t, Value>& values) {
         Value value = table.empty(table.messages.at(number), nullptr);
@@ -723,11 +726,17 @@ public:
             const int other = to_pc(number);
             if (console_only(number) || !pc_.messages.count(other) || hides(number, value)) continue;
             try {
-                if (number == kNewPlayer && join_ && value[2].integer() == join_->hero) {
-                    // The server makes up an account number. The client shows the
-                    // hero twice unless it gets the number from its login.
-                    down_.accounts[value[3][0].integer()] = kLoginAccount;
-                    up_.accounts[kLoginAccount] = value[3][0].integer();
+                if (number == kNewPlayer) {
+                    // The server makes up an account number for each player. The
+                    // client shows its own hero twice unless it gets the number
+                    // from its login, so use the accounts of the saves.
+                    const auto hero = value[2].integer(), made_up = value[3][0].integer();
+                    int64_t login = account_of ? account_of(hero) : 0;
+                    if (!login && join_ && hero == join_->hero) login = kLoginAccount;
+                    if (login) {
+                        down_.accounts[made_up] = login;
+                        up_.accounts[login] = made_up;
+                    }
                 }
                 auto moved = down_.message(number, other, value);
                 if (number == kEstablished && join_) moved[3] = Value::of(join_->core);

@@ -3,6 +3,7 @@
 // game server, translating every message in both directions.
 #include "../play/process.hpp"
 #include "gateway.hpp"
+#include "../storage/storage.hpp"
 #include <atomic>
 #include <fstream>
 #include <iostream>
@@ -15,10 +16,11 @@
 namespace sanctuary::gateway {
 
 namespace fs = std::filesystem;
+namespace storage = sanctuary::storage;
 using play::Socket;
 
 struct Options {
-    fs::path console, pc, attributes, actors;
+    fs::path console, pc, attributes, actors, saves;  // saves: the data folder, to know whose hero is whose.
     uint16_t port = 6665, server = 6666;
 };
 
@@ -89,6 +91,16 @@ inline void serve_client(Socket client, const Options& options, const Table& con
     }
     no_delay(server);
     Session session(console, pc, [&](const std::string& text) { out.line(text); }, actors);
+    if (!options.saves.empty())
+        session.account_of = [&options](int64_t hero) -> int64_t {
+            try {
+                storage::Saves saves(options.saves);
+                const auto found = saves.hero(hero);
+                return found ? found->account : 0;
+            } catch (const std::exception&) {
+                return 0;
+            }
+        };
     std::mutex lock;
     std::atomic<bool> stopped{false};
     auto stop = [&] {

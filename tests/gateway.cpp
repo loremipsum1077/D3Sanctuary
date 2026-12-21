@@ -131,6 +131,20 @@ int main() {
             session.from_client(frame(pc, 46, list({header(46, false), n(0), n(5), list({n(1), n(17459)})})).substr(4));
         CHECK(decode(console, packets.out.at(0)).value[3] == list({n(900), n(17459)}));
     }
+    {  // With the saves known, every player's hero shows its owner's account.
+        Session session(console, pc, quiet);
+        session.account_of = [](int64_t hero) -> int64_t { return hero == 5 ? 3 : hero == 6 ? 4 : 0; };
+        session.from_client(frame(pc, 16, list({header(16, false), n(5), n(1), n(0), n(2), n(7), n(99)})).substr(4));
+        const int64_t cases[][3] = {{5, 4, 3}, {6, 8, 4}, {9, 12, 12}};
+        for (const auto& c : cases) {
+            const auto sent = session.from_server(
+                frame(console, 46, list({header(46, true), n(0), n(c[0]), list({n(c[1]), n(17459)})})).substr(4));
+            CHECK(decode(pc, sent.at(0)).value == list({list({n(46)}), n(0), n(c[0]), list({n(c[2]), n(17459)})}));
+        }
+        const auto packets =
+            session.from_client(frame(pc, 46, list({header(46, false), n(0), n(6), list({n(4), n(17459)})})).substr(4));
+        CHECK(decode(console, packets.out.at(0)).value[3] == list({n(8), n(17459)}));
+    }
     {  // Actors that the PC lacks are hidden.
         Session session(console, pc, quiet, std::set<int64_t>{100});
         auto sent = [&](int number, std::vector<Value> rest, Extra extra = {}) {

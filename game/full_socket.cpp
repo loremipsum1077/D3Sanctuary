@@ -4,31 +4,50 @@
 #define NOMINMAX
 #include <winsock2.h>
 #include <cstdio>
+#include <map>
 #include "full_link.hpp"
 
 namespace {
-SOCKET listener = INVALID_SOCKET, client = INVALID_SOCKET;  // One client at a time.
-std::shared_ptr<GuestLink> link;
-std::string hello;
+struct Client {
+    SOCKET socket = INVALID_SOCKET;
+    std::string hello;                // The hero number, until all eight bytes arrived.
+    bool named = false;               // Waiting for admit or refuse.
+    std::shared_ptr<GuestLink> link;  // Set once admitted.
+};
+
+constexpr size_t kMaxClients = 8;  // Four players and a few still naming a hero.
+SOCKET listener = INVALID_SOCKET;
+std::map<int, Client> clients;
+int next_client = 1;
 
 bool would_block() { return WSAGetLastError() == WSAEWOULDBLOCK; }
 
+void close_client(Client& client) {
+    if (client.link) {
+        std::lock_guard lock(client.link->mutex);
+        client.link->open = false;  // The listener notices and saves the hero.
+    }
+    if (client.socket != INVALID_SOCKET) closesocket(client.socket);
+    client.socket = INVALID_SOCKET;
+}
+
 // Return false when either side has closed.
-bool pump() {
-    std::lock_guard lock(link->mutex);
-    while (!link->to_guest.empty()) {
-        const int sent = send(client, link->to_guest.data(), static_cast<int>(link->to_guest.size()), 0);
+bool pump(Client& client) {
+    GuestLink& link = *client.link;
+    std::lock_guard lock(link.mutex);
+    while (!link.to_guest.empty()) {
+        const int sent = send(client.socket, link.to_guest.data(), static_cast<int>(link.to_guest.size()), 0);
         if (sent <= 0) {
             if (would_block()) break;
             return false;
         }
-        link->to_guest.erase(0, sent);
+        link.to_guest.erase(0, sent);
     }
-    if (!link->open) return false;
+    if (!link.open) return false;
     char bytes[4096];
-    while (link->to_server.size() + sizeof bytes <= GuestLink::LIMIT) {
-        const int size = recv(client, bytes, sizeof bytes, 0);
-        if (size > 0) link->to_server.append(bytes, size);
+    while (link.to_server.size() + sizeof bytes <= GuestLink::LIMIT) {
+        const int size = recv(client.socket, bytes, sizeof bytes, 0);
+        if (size > 0) link.to_server.append(bytes, size);
         else return size < 0 && would_block();
     }
     return true;
@@ -48,40 +67,77 @@ bool listen_loopback(unsigned short port) {
            !bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof address) && !::listen(listener, 4);
 }
 
-bool accept_loopback(unsigned long long& hero) {
-    if (client == INVALID_SOCKET) {
-        client = accept(listener, nullptr, nullptr);
-        if (client == INVALID_SOCKET) return false;
-        u_long nonblocking = 1;
-        ioctlsocket(client, FIONBIO, &nonblocking);
-        hello.clear();
+bool accept_loopback(Arrival& arrival) {
+    if (clients.size() < kMaxClients) {
+        const SOCKET socket = accept(listener, nullptr, nullptr);
+        if (socket != INVALID_SOCKET) {
+            u_long nonblocking = 1;
+            ioctlsocket(socket, FIONBIO, &nonblocking);
+            clients[next_client++].socket = socket;
+        }
     }
-    char bytes[8];
-    const int size = recv(client, bytes, static_cast<int>(8 - hello.size()), 0);
-    if (size > 0) hello.append(bytes, size);
-    else if (!size || !would_block()) close_loopback();
-    if (hello.size() < 8) return false;
-    hero = 0;
-    for (unsigned char byte : hello) hero = hero << 8 | byte;
-    hello.clear();
-    return true;
-}
-
-std::shared_ptr<GuestLink> link_loopback() { return link = std::make_shared<GuestLink>(); }
-
-bool pump_loopback() {
-    if (client == INVALID_SOCKET || !link) return false;
-    if (pump()) return true;
-    close_loopback();
+    for (auto it = clients.begin(); it != clients.end();) {
+        Client& client = it->second;
+        if (client.link || client.named) {
+            ++it;
+            continue;
+        }
+        char bytes[8];
+        const int size = recv(client.socket, bytes, static_cast<int>(8 - client.hello.size()), 0);
+        if (size > 0) client.hello.append(bytes, size);
+        else if (!size || !would_block()) {
+            close_client(client);
+            it = clients.erase(it);
+            continue;
+        }
+        if (client.hello.size() == 8) {
+            arrival.client = it->first;
+            arrival.hero = 0;
+            for (unsigned char byte : client.hello) arrival.hero = arrival.hero << 8 | byte;
+            client.named = true;
+            return true;
+        }
+        ++it;
+    }
     return false;
 }
 
-void close_loopback() {
-    if (link) {
-        std::lock_guard lock(link->mutex);
-        link->open = false;  // The listener notices and saves the hero.
+std::shared_ptr<GuestLink> admit_loopback(int id, int slot) {
+    Client& client = clients.at(id);
+    client.link = std::make_shared<GuestLink>();
+    client.link->slot = slot;
+    return client.link;
+}
+
+void refuse_loopback(int id) {
+    const auto found = clients.find(id);
+    if (found == clients.end()) return;
+    close_client(found->second);
+    clients.erase(found);
+}
+
+std::vector<int> pump_loopback() {
+    std::vector<int> left;
+    for (auto it = clients.begin(); it != clients.end();) {
+        Client& client = it->second;
+        if (!client.link || pump(client)) {
+            ++it;
+            continue;
+        }
+        left.push_back(client.link->slot);
+        close_client(client);
+        it = clients.erase(it);
     }
-    link.reset();
-    if (client != INVALID_SOCKET) closesocket(client);
-    client = INVALID_SOCKET;
+    return left;
+}
+
+int loopback_clients() {
+    int count = 0;
+    for (const auto& [id, client] : clients) count += client.link != nullptr;
+    return count;
+}
+
+void close_loopback() {
+    for (auto& [id, client] : clients) close_client(client);
+    clients.clear();
 }

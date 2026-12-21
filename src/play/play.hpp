@@ -236,7 +236,8 @@ private:
         // The gateway is this program, started again in gateway mode.
         start("gateway", {self_path(), "gateway", "--console", tables_ / "console-messages.tsv", "--pc",
                           tables_ / "messages.tsv", "--attributes", attributes(), "--actors", tables_ / "pc-actors.txt",
-                          "--port", number(ports_.gateway), "--server", number(ports_.game)},
+                          "--port", number(ports_.gateway), "--server", number(ports_.game),
+                          "--data-dir", fs::absolute(data)},
               {}, ports_.gateway, 120s);
 
         std::optional<Watched> client;
