@@ -312,10 +312,14 @@ void apply_request(GameParams& params) {
     if (request.game_type == GT_CHALLENGE_RIFTS && !request.challenge_file.empty() && request.challenge_number > 0 &&
         load_challenge(request.challenge_file, static_cast<uint32_t>(request.challenge_number), request.challenge_end)) {
         params.eGameType = GT_CHALLENGE_RIFTS;
+        // Only a Diablo III game finds its start from the act; any other type
+        // starts in its template's world, as the original start path sets it.
+        params.snoInitialWorld = GetSNOWorldFromGameType(GT_CHALLENGE_RIFTS);
         params.eAct = ACT_1;
         params.nHandicapLevel = 0;
         params.bResumeFromSave = FALSE;
-        std::printf("game request: challenge rift %lld\n", request.challenge_number);
+        std::printf("game request: challenge rift %lld start_world=%d\n", request.challenge_number,
+                    static_cast<int>(params.snoInitialWorld));
         return;
     }
     const bool campaign_act = request.act >= ACT_1 && request.act <= ACT_MAX_CAMPAIGN && request.act % 100 == 0;
