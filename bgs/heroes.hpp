@@ -1,5 +1,6 @@
 #pragma once
 #include "bgs.hpp"
+#include "game_request.hpp"
 #include "../src/play/settings.hpp"
 #include "../src/storage/storage.hpp"
 #include <cstdint>
@@ -48,6 +49,9 @@ public:
         };
         return value("seasonState") == 1 ? static_cast<uint32_t>(value("season")) : 0;
     }
+
+    // Leave the game the client asked for to the game server. False without a folder.
+    bool save_game_request(const GameRequest& request) const { return bgs::save_game_request(data_dir_, request); }
 
     // The settings the client reads as well, for the initial login data.
     std::string synced_vars() const { return sanctuary::settings::client_vars(settings()); }

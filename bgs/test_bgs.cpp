@@ -76,6 +76,31 @@ int main() {
         CHECK((ids == std::vector<uint64_t>{0, 1, 2, 3, 4, 20}));
     }
 
+    // --- the game the client asks for: Adventure Mode on Torment I ---
+    {
+        ProtoWriter hero;
+        hero.varint_field(1, 0);
+        hero.varint_field(2, 7);
+        ProtoWriter coop;
+        coop.varint_field(1, 6000);   // act 3000, zigzag
+        coop.fixed32_field(2, 0xffffffffu);
+        coop.varint_field(3, 0xffffffffffffffffull);
+        coop.message_field(4, hero.take());
+        coop.varint_field(7, 4);
+        coop.string_field(8, "Default");
+        ProtoWriter params;
+        params.varint_field(1, 2);    // game type 1, zigzag
+        params.varint_field(2, 1u << 18);
+        params.message_field(3, coop.take());
+        const auto request = parse_game_request(params.take());
+        CHECK(request && request->act == 3000 && request->sno_quest == -1 && request->quest_step == -1);
+        CHECK(request && request->handicap == 4 && request->resume_hero == 7 && request->game_type == 1);
+        CHECK(request && request->creation_flags == (1u << 18) && request->game_tag == "Default");
+        CHECK(!parse_game_request({}));
+        CHECK(!parse_game_request({0x0a, 0x05}));  // Cut short.
+        CHECK(game_request_text(*request).find("act=3000\nquest=-1\nstep=-1\nhandicap=4\n") == 0);
+    }
+
     // --- protobuf roundtrip ---
     {
         ProtoWriter w;

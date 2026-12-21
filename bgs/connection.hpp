@@ -624,6 +624,12 @@ private:
             if (std::string(name.begin(), name.end()) == "GameCreateParams")
                 params = child(child(attr, 2), 5);
         }
+        if (const auto request = parse_game_request(params)) {
+            log("  game request: act=" + std::to_string(request->act) + " quest=" + std::to_string(request->sno_quest) +
+                " step=" + std::to_string(request->quest_step) + " handicap=" + std::to_string(request->handicap) +
+                " resume_hero=" + std::to_string(request->resume_hero));
+            heroes_->save_game_request(*request);
+        }
         ProtoWriter id;
         id.fixed64_field(1, 1);
         const auto request_id = id.take();
