@@ -123,6 +123,13 @@ With `--json`, play writes one JSON object per line while it works, then the ter
 A failure ends with a terminal object that names the program in `service`, for example
 `{"code":"service_failed","service":"game",...}`. The log of that program tells why.
 
+## Leaderboards
+
+Leaderboards are kept on this computer. When a Greater Rift or Challenge Rift ends, the game server posts the score
+(console message 527). The PC client has no such message, so the gateway keeps the score in `characters.db`
+(`leaderboard_scores`, the best score for each account, board, scope and partition) and logs a `rift score:` line.
+The login server answers the client's leaderboard requests (list and fetch scores) from that table.
+
 ## Bug reports
 
 `d3sanctuary bugreport --data-dir DIR` writes `bugreports/<UTC time>.zip` with the logs of the newest run, the play

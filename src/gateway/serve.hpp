@@ -3,6 +3,7 @@
 // game server, translating every message in both directions.
 #include "../play/process.hpp"
 #include "gateway.hpp"
+#include "scores.hpp"
 #include "../storage/storage.hpp"
 #include <atomic>
 #include <fstream>
@@ -102,6 +103,33 @@ inline void serve_client(Socket client, const Options& options, const Table& con
                 return 0;
             }
         };
+    session.score_posted = [&options, &out](int64_t hero, const std::string& data) {
+        try {
+            const auto posted = scores::parse(data);
+            std::ostringstream text;
+            text << "rift score: board=" << posted.leaderboard << " scope=" << posted.scope
+                 << " partition=" << posted.partition << " score=" << posted.score << " hero=" << hero;
+            out.line(text.str());
+            if (options.saves.empty()) return;
+            storage::Saves saves(options.saves);
+            const auto found = saves.hero(hero);
+            if (!found) {
+                out.line("rift score: not kept, the hero is not in the saves");
+                return;
+            }
+            storage::Saves::Score score;
+            score.account = found->account;
+            score.leaderboard = posted.leaderboard;
+            score.scope = posted.scope;
+            score.partition = posted.partition;
+            score.score = posted.score;
+            score.timestamp = posted.timestamp;
+            score.metadata = posted.metadata;
+            saves.post_score(score);
+        } catch (const std::exception& error) {
+            out.line(std::string("rift score: not kept: ") + error.what());
+        }
+    };
     std::mutex lock;
     std::atomic<bool> stopped{false};
     auto stop = [&] {

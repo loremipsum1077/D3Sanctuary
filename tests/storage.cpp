@@ -151,6 +151,19 @@ static void heroes() {
         CHECK(saves.account_save(account + 1, false, true) == "SEASON");
         CHECK(saves.account_save(account + 1, false).empty());
         CHECK(saves.account_save(account + 1, true) == "HARDCORE");
+        // Leaderboards keep each account's best score, best first.
+        saves.post_score({account, 6, 3, 1, 500, 10, "A"});
+        saves.post_score({account, 6, 3, 1, 400, 11, "worse"});
+        saves.post_score({account + 1, 6, 3, 1, 900, 12, "B"});
+        saves.post_score({account, 6, 3, 2, 50, 13, ""});
+        int64_t total = 0;
+        auto board = saves.board(6, 3, 1, 0, 10, total);
+        CHECK(total == 2 && board.size() == 2);
+        CHECK(board[0].account == account + 1 && board[0].score == 900);
+        CHECK(board[1].score == 500 && board[1].metadata == "A");
+        CHECK(saves.board(6, 3, 1, 1, 10, total).size() == 1);
+        CHECK(saves.score_of(account, 6, 3, 2)->score == 50);
+        CHECK(!saves.score_of(account, 7, 3, 1));
     }
     {
         // An interrupted write leaves nothing behind.

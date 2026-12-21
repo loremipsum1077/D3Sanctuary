@@ -24,6 +24,7 @@ namespace sanctuary::gateway {
 constexpr uint32_t kLimit = 1u << 20;
 constexpr int64_t kBounded = 1 << 4, kVariableCount = 1 << 3, kFloat16 = 1 << 7;
 constexpr int kJoinPc = 16, kJoinConsole = 18, kVersions = 20, kEstablished = 41, kNewPlayer = 46;
+constexpr int kRiftPostScore = 527;
 constexpr int kPreloadActor = 5, kEnterActor = 63, kLeaveActor = 64;
 constexpr int64_t kLoginAccount = 1;  // The first account, when the saves are not known.
 
@@ -670,6 +671,9 @@ public:
 
     // The account that owns a hero, or 0 when unknown.
     std::function<int64_t(int64_t)> account_of;
+    // Called with the hero and the CompressedPostScore bytes of each rift score
+    // the server posts (console message 527, which the PC client lacks).
+    std::function<void(int64_t, const std::string&)> score_posted;
 
     // A message from its field places after the header.
     std::string message(const Table& table, int number, const std::map<size_t, Value>& values) {
@@ -723,6 +727,11 @@ public:
             const int number = found->number;
             const auto& value = found->value;
             note("server", console_, number);
+            if (number == kRiftPostScore) {
+                if (!found->extra.has_bytes) log_("rift score: no data");
+                else if (score_posted) score_posted(join_ ? join_->hero : 0, found->extra.bytes);
+                continue;
+            }
             const int other = to_pc(number);
             if (console_only(number) || !pc_.messages.count(other) || hides(number, value)) continue;
             try {

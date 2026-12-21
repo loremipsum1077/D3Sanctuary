@@ -101,6 +101,40 @@ int main() {
         CHECK(game_request_text(*request).find("act=3000\nquest=-1\nstep=-1\nhandicap=4\n") == 0);
     }
 
+    // --- leaderboards answer from the stored scores ---
+    {
+        HeroStore store;
+        store.saves().post_score({1, 6, 3, 1, 700, 5, ""});
+        ProtoWriter ask;
+        ask.varint_field(1, 6);
+        ask.varint_field(2, 3);
+        ask.varint_field(3, 0);
+        ask.varint_field(4, 1004);
+        ask.varint_field(6, 0);
+        ask.varint_field(7, 1);
+        const auto reply = leaderboard::list(store.saves(), ask.take(), 1);
+        ProtoReader in(reply.data(), reply.size());
+        uint64_t limit = 0, total = 0, own = 0;
+        int entries = 0;
+        while (!in.done()) {
+            WireType type;
+            const auto field = in.tag(type);
+            if (field == 3) { in.bytes(); ++entries; }
+            else if (field == 2) limit = in.varint();
+            else if (field == 4) total = in.varint();
+            else if (field == 5) own = in.varint();
+            else in.skip(type);
+        }
+        CHECK(limit == 1000 && total == 1 && own == 1 && entries == 1);
+        ProtoWriter fetch;
+        fetch.varint_field(1, 1);
+        fetch.varint_field(2, 1);
+        fetch.varint_field(3, 1);
+        fetch.varint_field(4, 6);
+        fetch.varint_field(5, 3);
+        CHECK(!leaderboard::fetch_scores(store.saves(), fetch.take()).empty());
+    }
+
     // --- protobuf roundtrip ---
     {
         ProtoWriter w;

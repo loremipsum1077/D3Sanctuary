@@ -10,6 +10,7 @@
 #pragma once
 #include "bgs.hpp"
 #include "heroes.hpp"
+#include "leaderboard.hpp"
 #include "websocket.hpp"
 #include <cctype>
 #include <map>
@@ -357,6 +358,8 @@ private:
                 return ws::encode(ws::Binary, build_response(msg.header, {}, 1));
             }
         }
+        if (req.msg_id == leaderboard::kList) d3_reply = leaderboard::list(heroes_->saves(), req.payload, account());
+        if (req.msg_id == leaderboard::kFetchScores) d3_reply = leaderboard::fetch_scores(heroes_->saves(), req.payload);
         if (req.msg_id == 6) {
             initial_login_requested_ = true;
             d3_reply = initial_login_queued_response(kInitialLoginServiceId);

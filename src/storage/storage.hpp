@@ -375,6 +375,60 @@ public:
         transaction.commit();
     }
 
+    // One account's score on one board.
+    struct Score {
+        int64_t account = 0, leaderboard = 0, scope = 0, partition = 0;
+        uint64_t score = 0, timestamp = 0;
+        std::string metadata;
+    };
+
+    // Keep the better of the stored score and this one (a higher score ranks higher).
+    void post_score(const Score& posted) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Statement upsert(characters_.get(),
+            "INSERT INTO leaderboard_scores (account_id, leaderboard_id, scope_id, partition_id, score, timestamp, metadata) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account_id, leaderboard_id, scope_id, partition_id) DO UPDATE SET "
+            "score = excluded.score, timestamp = excluded.timestamp, metadata = excluded.metadata "
+            "WHERE excluded.score > leaderboard_scores.score");
+        upsert.bind(1, posted.account).bind(2, posted.leaderboard).bind(3, posted.scope).bind(4, posted.partition)
+            .bind(5, static_cast<int64_t>(posted.score)).bind(6, static_cast<int64_t>(posted.timestamp))
+            .bind_blob(7, posted.metadata).run();
+    }
+
+    // A board, best first. `total` is the number of scores on it.
+    std::vector<Score> board(int64_t leaderboard, int64_t scope, int64_t partition, int64_t offset, int64_t limit,
+                             int64_t& total) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Statement count(characters_.get(),
+            "SELECT count(*) FROM leaderboard_scores WHERE leaderboard_id = ? AND scope_id = ? AND partition_id = ?");
+        count.bind(1, leaderboard).bind(2, scope).bind(3, partition);
+        total = count.step() ? count.integer(0) : 0;
+        Statement query(characters_.get(),
+            "SELECT account_id, score, timestamp, metadata FROM leaderboard_scores "
+            "WHERE leaderboard_id = ? AND scope_id = ? AND partition_id = ? "
+            "ORDER BY score DESC, timestamp ASC LIMIT ? OFFSET ?");
+        query.bind(1, leaderboard).bind(2, scope).bind(3, partition).bind(4, limit).bind(5, offset);
+        std::vector<Score> out;
+        while (query.step()) {
+            Score score{query.integer(0), leaderboard, scope, partition, static_cast<uint64_t>(query.integer(1)),
+                        static_cast<uint64_t>(query.integer(2)), query.blob(3)};
+            out.push_back(std::move(score));
+        }
+        return out;
+    }
+
+    // One account's score on a board, if it has one.
+    std::optional<Score> score_of(int64_t account, int64_t leaderboard, int64_t scope, int64_t partition) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Statement query(characters_.get(),
+            "SELECT score, timestamp, metadata FROM leaderboard_scores "
+            "WHERE account_id = ? AND leaderboard_id = ? AND scope_id = ? AND partition_id = ?");
+        query.bind(1, account).bind(2, leaderboard).bind(3, scope).bind(4, partition);
+        if (!query.step()) return std::nullopt;
+        return Score{account, leaderboard, scope, partition, static_cast<uint64_t>(query.integer(0)),
+                     static_cast<uint64_t>(query.integer(1)), query.blob(2)};
+    }
+
 private:
     static constexpr const char* kSelect =
         "SELECT id, account_id, name, class_gbid, hardcore, female, seasonal, solo, level, created, "
