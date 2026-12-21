@@ -611,7 +611,19 @@ private:
         ProtoWriter resp;
         resp.message_field(1, request_id);
         auto out = ws::encode(ws::Binary, build_response(msg.header, resp.take(), 0));
+        auto push = ws::encode(ws::Binary, build_request(service_hash::kGameRequestListener, 5,
+                                                         server_token_, matchmaking_result(request_id, params)));
+        server_token_ += 2;
+        out.insert(out.end(), push.begin(), push.end());
+        bring_party_along(params);
+        return out;
+    }
 
+    // MatchmakingResultNotification: the game is ready at the local game server.
+    // Every game is the one shared game, so the same answer also sends a party
+    // member into the game its leader is in.
+    std::vector<uint8_t> matchmaking_result(const std::vector<uint8_t> &request_id,
+                                            const std::vector<uint8_t> &params) const {
         ProtoWriter address;
         address.string_field(1, host);
         address.varint_field(2, game_port);
@@ -629,11 +641,37 @@ private:
         result.varint_field(2, 0);
         result.message_field(3, connect.take());
         result.message_field(4, game.take());
-        auto push = ws::encode(ws::Binary, build_request(service_hash::kGameRequestListener, 5,
-                                                         server_token_, result.take()));
-        server_token_ += 2;
-        out.insert(out.end(), push.begin(), push.end());
-        return out;
+        return result.take();
+    }
+    static std::vector<uint8_t> unrequested_id() {
+        ProtoWriter id;
+        id.fixed64_field(1, 0);
+        return id.take();
+    }
+
+    // A player in a party started a game: the party remembers it, and the other
+    // members who are not in a game are sent along, as the leader's "Start Game"
+    // pulls the party in. Members who join later follow from the party invitation.
+    void bring_party_along(const std::vector<uint8_t> &params) {
+        std::lock_guard<std::mutex> lock(social_->mutex());
+        attach_locked();
+        const int64_t me = account();
+        social_->set_in_game(me, true);
+        for (const auto number : social_->channels_of(me)) {
+            if (number == Social::kGeneralChat) continue;
+            auto *party = social_->find_channel(number);
+            if (!party) continue;
+            party->game_params = params;
+            party->game_starter = me;
+            for (const auto &m : party->members) {
+                if (m.account == me || social_->in_game(m.account)) continue;
+                send_into_game_locked(m.account, params);
+            }
+        }
+    }
+    void send_into_game_locked(int64_t who, const std::vector<uint8_t> &params) {
+        log("  sending party member " + battle_tag_of(who) + " into the game");
+        social_->post(who, Push{service_hash::kGameRequestListener, 5, 0, matchmaking_result(unrequested_id(), params)});
     }
 
     // ---- Shared with the other players: presence, friends, chat, parties (social.hpp) ----
@@ -1100,6 +1138,24 @@ private:
         id.fixed32_field(3, static_cast<uint32_t>(number));
         return id.take();
     }
+    // In a Member (identity 1, state 2 holding attributes 1), whether
+    // D3.PartyMember.GameId names a game; nothing when the attribute is absent.
+    static std::optional<bool> member_game_id(const std::vector<uint8_t> &member) try {
+        const auto state = child(member, 2);
+        ProtoReader in(state);
+        while (!in.done()) {
+            WireType type;
+            if (in.tag(type) != 1 || type != WireType::Bytes) { in.skip(type); continue; }
+            auto s = in.str();
+            std::vector<uint8_t> attr(s.begin(), s.end());
+            if (text(attr, 1) != "D3.PartyMember.GameId") continue;
+            const auto game = child(child(attr, 2), 7);
+            return !game.empty();
+        }
+        return std::nullopt;
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
     static int64_t channel_number(const std::vector<uint8_t> &id) {
         return static_cast<int64_t>(number(id, 2) & 0xffffffffULL);
     }
@@ -1287,6 +1343,16 @@ private:
             // Later fields win, so the stored state stays the sum of the changes.
             channel->state.insert(channel->state.end(), change.begin(), change.end());
         }
+        if (method == 5) {
+            // A member's client sets D3.PartyMember.GameId on entering a game and clears it on leaving.
+            if (const auto game = member_game_id(change)) {
+                social_->set_in_game(me, *game);
+                if (!*game && channel->game_starter == me) {
+                    channel->game_params.clear();
+                    channel->game_starter = 0;
+                }
+            }
+        }
         note.message_field(2, change);
         note.message_field(method == 4 ? 3 : 4, channel_id_parts(number));
         const auto body = note.take();
@@ -1389,6 +1455,10 @@ private:
             auto out = ws::encode(ws::Binary, build_response(msg.header, resp.take(), 0));
             join_channel_locked(invitation->party, number(msg.body, 4), 1, object);
             log("ChannelInvitationService.AcceptInvitation -> joined party " + std::to_string(invitation->party));
+            // Joining a party whose leader is playing takes the new member into that game.
+            if (auto *party = social_->find_channel(invitation->party);
+                party && party->game_starter && social_->in_game(party->game_starter) && !social_->in_game(me))
+                send_into_game_locked(me, party->game_params);
             return out;
         }
         log("ChannelInvitationService method " + std::to_string(method) + " -> NoData");

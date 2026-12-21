@@ -96,6 +96,9 @@ The login server keeps the social side for everyone signed in to it, between loc
   reach a player who is offline. Friends see each other online or offline.
 - Chat: everyone signed in shares the general chat channel. Whispers reach a player who is online.
 - Party invites: invite an online friend to your party from the friends list.
+- Following the party into a game: when a party member starts a game, the others who are on the hero screen go
+  into it with them. Joining the party of someone who is already playing takes you into their game. Every game
+  is the one shared game on the game server.
 
 ## Client builds
 
