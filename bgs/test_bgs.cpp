@@ -12,6 +12,7 @@
 #include <fstream>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -852,7 +853,10 @@ int main() {
         const auto entity = make_game_account_id(1).serialize();
         ProtoWriter subscribe;
         subscribe.message_field(2, entity); subscribe.varint_field(3, 3);
-        CHECK(call(service_hash::kPresence, 1, subscribe.take()).size() == 1); // nothing stored yet
+        // The server already states the game account's own fields: online, the battle tag.
+        const auto subscribed = call(service_hash::kPresence, 1, subscribe.take());
+        CHECK(subscribed.size() == 2);
+        if (subscribed.size() == 2) CHECK(contains(subscribed[1].body, "Player#1001"));
         ProtoWriter key; key.varint_field(1, 0x4433); key.varint_field(2, 2); key.varint_field(3, 3);
         ProtoWriter value; value.varint_field(3, 1);
         ProtoWriter field; field.message_field(1, key.take()); field.message_field(2, value.take());
@@ -932,6 +936,186 @@ int main() {
         CHECK(ws::decode(again, f3, u3));
         CHECK(parse_message(f3.payload).header.status == 3);
         CHECK(again.size() == u3);
+    }
+
+    // --- two players on one login server: friends, chat, whispers, presence, party invites ---
+    {
+        auto root = std::filesystem::temp_directory_path() /
+            ("d3-social-test-" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directory(root);
+        {
+            sanctuary::storage::Accounts accounts(root);
+            const auto ann = accounts.create("Ann");
+            const auto bob = accounts.create("Bob");
+            Social social(root);
+            HeroStore heroes;
+            auto make = [&](std::unique_ptr<Session>& session) {
+                session = std::make_unique<Session>(&heroes, &social);
+                session->redeem = [](const std::string& ticket) -> std::optional<int64_t> { return std::stoll(ticket); };
+                session->account_name = [&accounts](int64_t id) {
+                    const auto found = accounts.get(id);
+                    return found ? found->name : std::string();
+                };
+                std::string upgrade =
+                    "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+                session->feed(reinterpret_cast<const uint8_t*>(upgrade.data()), upgrade.size());
+            };
+            auto decode_all = [](std::vector<uint8_t> bytes) {
+                std::vector<Message> messages;
+                ws::Frame result; size_t used = 0;
+                while (!bytes.empty() && ws::decode(bytes, result, used)) {
+                    messages.push_back(parse_message(result.payload));
+                    bytes.erase(bytes.begin(), bytes.begin() + used);
+                }
+                return messages;
+            };
+            auto call = [&](Session& session, uint32_t service, uint32_t method, const std::vector<uint8_t>& body,
+                            std::optional<uint64_t> object = std::nullopt) {
+                Header header;
+                header.service_hash = service; header.method_id = method; header.token = 70; header.object_id = object;
+                auto frame = client_frame(ws::Binary, build_message(header, body));
+                return decode_all(session.feed(frame.data(), frame.size()));
+            };
+            auto pushes = [&](Session& session) { return decode_all(session.drain()); };
+            auto find = [](const std::vector<Message>& messages, uint32_t service, uint32_t method) -> const Message* {
+                for (const auto& m : messages)
+                    if (m.header.service_hash && *m.header.service_hash == service && m.header.method_id == method) return &m;
+                return nullptr;
+            };
+            auto contains = [](const std::vector<uint8_t>& bytes, const std::string& text) {
+                return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
+            };
+            auto field_bytes = [](const std::vector<uint8_t>& bytes, uint32_t wanted) {
+                ProtoReader in(bytes);
+                while (!in.done()) {
+                    WireType type;
+                    if (in.tag(type) == wanted && type == WireType::Bytes) return in.bytes();
+                    in.skip(type);
+                }
+                return std::vector<uint8_t>{};
+            };
+            auto field_fixed64 = [](const std::vector<uint8_t>& bytes, uint32_t wanted) -> uint64_t {
+                ProtoReader in(bytes);
+                while (!in.done()) {
+                    WireType type;
+                    if (in.tag(type) == wanted && type == WireType::Fixed64) return in.fixed64();
+                    in.skip(type);
+                }
+                return 0;
+            };
+            auto login = [&](Session& session, int64_t id) {
+                ProtoWriter ticket; ticket.string_field(1, std::to_string(id));
+                call(session, service_hash::kAuthServer, 7, ticket.take());
+            };
+            std::unique_ptr<Session> a, b;
+            make(a); make(b);
+            login(*a, ann); login(*b, bob);
+
+            // Friends: the limits and roles lift the client's block on requests.
+            ProtoWriter subscribe_a; subscribe_a.varint_field(2, 7);
+            const auto subscribed = call(*a, service_hash::kFriends, 1, subscribe_a.take());
+            CHECK(!subscribed.empty() && contains(subscribed[0].body, "battle_tag_friend"));
+            ProtoWriter subscribe_b; subscribe_b.varint_field(2, 8);
+            call(*b, service_hash::kFriends, 1, subscribe_b.take());
+            ProtoWriter tag; tag.string_field(2, "bob#1002"); tag.varint_field(6, 1);
+            ProtoWriter params; params.message_field(103, tag.take());
+            ProtoWriter invite; invite.message_field(2, make_account_id(0).serialize()); invite.message_field(3, params.take());
+            const auto sent = call(*a, service_hash::kFriends, 2, invite.take());
+            CHECK(!sent.empty() && !sent[0].header.status.value_or(0));
+            CHECK(find(sent, service_hash::kFriendsNotify, 5) != nullptr);
+            const auto received = pushes(*b);
+            const auto* arrived = find(received, service_hash::kFriendsNotify, 3);
+            CHECK(arrived && arrived->header.object_id && *arrived->header.object_id == 8);
+            CHECK(arrived && contains(arrived->body, "Ann#1001"));
+            const uint64_t request = arrived ? field_fixed64(field_bytes(arrived->body, 1), 1) : 0;
+            CHECK(request != 0);
+            ProtoWriter accept; accept.fixed64_field(3, request);
+            const auto accepted = call(*b, service_hash::kFriends, 3, accept.take());
+            CHECK(find(accepted, service_hash::kFriendsNotify, 4) && find(accepted, service_hash::kFriendsNotify, 1));
+            const auto told = pushes(*a);
+            CHECK(find(told, service_hash::kFriendsNotify, 6) && find(told, service_hash::kFriendsNotify, 1));
+            CHECK(social.friends().are_friends(ann, bob) && social.friends().are_friends(bob, ann));
+            ProtoWriter unknown_tag; unknown_tag.string_field(2, "Nobody#1234");
+            ProtoWriter unknown_params; unknown_params.message_field(103, unknown_tag.take());
+            ProtoWriter unknown; unknown.message_field(2, make_account_id(0).serialize()); unknown.message_field(3, unknown_params.take());
+            const auto refused = call(*a, service_hash::kFriends, 2, unknown.take());
+            CHECK(!refused.empty() && refused[0].header.status.value_or(0) != 0);
+
+            // The general chat: listed, joined by both, and a message reaches both.
+            ProtoWriter list_options; list_options.string_field(3, "D3_GeneralChat");
+            ProtoWriter list; list.message_field(2, list_options.take());
+            const auto listed = call(*a, service_hash::kChannelOwner, 4, list.take());
+            CHECK(!listed.empty() && contains(listed[0].body, "D3_GeneralChat"));
+            const auto chat = listed.empty() ? std::vector<uint8_t>{} : field_bytes(field_bytes(listed[0].body, 1), 1);
+            ProtoWriter join_a; join_a.message_field(3, chat); join_a.varint_field(4, 11);
+            const auto joined_a = call(*a, service_hash::kChannelOwner, 3, join_a.take());
+            const auto* on_join = find(joined_a, service_hash::kChannelSubscriber, 1);
+            CHECK(on_join && on_join->header.object_id && *on_join->header.object_id == 11);
+            ProtoWriter join_b; join_b.message_field(3, chat); join_b.varint_field(4, 12);
+            CHECK(find(call(*b, service_hash::kChannelOwner, 3, join_b.take()), service_hash::kChannelSubscriber, 1));
+            CHECK(find(pushes(*a), service_hash::kChannelSubscriber, 2));
+            ProtoWriter text_value; text_value.string_field(5, "hello there");
+            ProtoWriter text_attr; text_attr.string_field(1, "message_text"); text_attr.message_field(2, text_value.take());
+            ProtoWriter message; message.message_field(1, text_attr.take());
+            ProtoWriter say; say.message_field(2, message.take());
+            const auto said = call(*b, service_hash::kChannel, 3, say.take(), 2);
+            CHECK(find(said, service_hash::kChannelSubscriber, 5));
+            const auto heard = pushes(*a);
+            const auto* line = find(heard, service_hash::kChannelSubscriber, 5);
+            CHECK(line && contains(line->body, "hello there") && contains(line->body, "Bob#1002"));
+            CHECK(line && line->header.object_id && *line->header.object_id == 11);
+
+            // A whisper: a notification from one player to the other, sender stated by the server.
+            ProtoWriter whisper;
+            whisper.message_field(2, make_game_account_id(static_cast<uint64_t>(bob)).serialize());
+            whisper.string_field(3, "WHISPER");
+            call(*a, service_hash::kNotificationService, 1, whisper.take());
+            const auto whispered = pushes(*b);
+            const auto* note = find(whispered, service_hash::kNotificationListener, 1);
+            CHECK(note && contains(note->body, "WHISPER") && contains(note->body, "Ann#1001"));
+
+            // Party invitation: Bob joins Ann's party.
+            ProtoWriter create; create.varint_field(5, 21);
+            call(*a, service_hash::kChannelOwner, 2, create.take());
+            ProtoWriter invitations; invitations.varint_field(2, 9);
+            call(*b, service_hash::kChannelInvitation, 1, invitations.take());
+            ProtoWriter channel_params;
+            channel_params.message_field(1, Session::party_channel_entity(ann).serialize());
+            channel_params.varint_field(4, 1);
+            ProtoWriter party_params; party_params.message_field(105, channel_params.take());
+            ProtoWriter party_invite;
+            party_invite.message_field(2, make_game_account_id(static_cast<uint64_t>(bob)).serialize());
+            party_invite.message_field(3, party_params.take());
+            const auto invited = call(*a, service_hash::kChannelInvitation, 3, party_invite.take());
+            CHECK(!invited.empty() && !invited[0].header.status.value_or(0));
+            const auto offers = pushes(*b);
+            const auto* offer = find(offers, service_hash::kChannelInvitationNotify, 1);
+            CHECK(offer && offer->header.object_id && *offer->header.object_id == 9);
+            const uint64_t invitation = offer ? field_fixed64(field_bytes(offer->body, 1), 1) : 0;
+            ProtoWriter take; take.fixed64_field(3, invitation); take.varint_field(4, 13);
+            const auto in_party = call(*b, service_hash::kChannelInvitation, 4, take.take());
+            const auto* party_join = find(in_party, service_hash::kChannelSubscriber, 1);
+            CHECK(party_join && party_join->header.object_id && *party_join->header.object_id == 13);
+            CHECK(party_join && contains(party_join->body, "Ann#1001") && contains(party_join->body, "Bob#1002"));
+            const auto joined = pushes(*a);
+            const auto* added = find(joined, service_hash::kChannelSubscriber, 2);
+            CHECK(added && added->header.object_id && *added->header.object_id == 21);
+
+            // Presence: Bob sees Ann online, then offline when she leaves.
+            ProtoWriter watch;
+            watch.message_field(2, make_account_id(static_cast<uint64_t>(ann)).serialize());
+            watch.varint_field(3, 31);
+            const auto watched = call(*b, service_hash::kPresence, 1, watch.take());
+            const auto* seen = find(watched, service_hash::kChannelSubscriber, 1);
+            CHECK(seen && contains(seen->body, "Ann#1001"));
+            a.reset();
+            const auto after = pushes(*b);
+            CHECK(find(after, service_hash::kChannelSubscriber, 6) != nullptr);  // offline
+            CHECK(find(after, service_hash::kChannelSubscriber, 4) != nullptr);  // left the party and chat
+        }
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
     }
 
     if (failures == 0) std::printf("ALL BGS TRANSPORT TESTS PASSED\n");

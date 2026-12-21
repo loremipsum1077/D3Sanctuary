@@ -12,7 +12,7 @@ commit it or point it at a game installation.
 
 | File | Holds | Opened by |
 |---|---|---|
-| `auth.db` | local accounts | login server, game server, CLI backups |
+| `auth.db` | local accounts, friends and friend requests | login server, game server, CLI backups |
 | `characters.db` | heroes, each hero's saved progress, each account's shared progress, leaderboard scores | login server, game server, CLI backups |
 
 There is no database of game data. Our rules forbid committing anything from the game, so the server

@@ -87,6 +87,16 @@ d3sanctuary play --data-dir DIR --join 192.168.1.20   # each friend, at the host
 - Windows asks once whether `d3sanctuary.exe` may accept connections. Allow it on private networks only.
 - `--host` and `--join` use the default ports, so they do not go with `--port-base`.
 
+### Friends, chat and party invites
+
+The login server keeps the social side for everyone signed in to it, between local accounts only.
+
+- Friends: add a friend by battle tag. A player's battle tag is the account name (letters and digits only) and
+  `#1000` plus the account number, for example `Ann#1001`. Requests wait in `auth.db` until answered, so they also
+  reach a player who is offline. Friends see each other online or offline.
+- Chat: everyone signed in shares the general chat channel. Whispers reach a player who is online.
+- Party invites: invite an online friend to your party from the friends list.
+
 ## Client builds
 
 Play checks the SHA-256 of `Diablo III64.exe` against the builds known to work and refuses any other with

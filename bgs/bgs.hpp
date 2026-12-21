@@ -45,6 +45,11 @@ constexpr uint32_t kGameUtilities = 0x3FC1274D;       // bnet.protocol.game_util
 constexpr uint32_t kNotificationListener = 0xE1CB2EA8; // bnet.protocol.notification.NotificationListener
                                                        // (the listener the server pushes to on the client)
 constexpr uint32_t kNotificationService = 0x0CBE3C43;  // bnet.protocol.notification.NotificationService
+constexpr uint32_t kFriends = 0xA3DDB1BD;              // bnet.protocol.friends.FriendsService
+constexpr uint32_t kFriendsNotify = 0x6F259A13;        // bnet.protocol.friends.FriendsNotify (client listener)
+constexpr uint32_t kUserManager = 0x3E19268A;          // bnet.protocol.user_manager.UserManagerService
+constexpr uint32_t kChannelInvitation = 0x83040608;    // bnet.protocol.channel_invitation.ChannelInvitationService
+constexpr uint32_t kChannelInvitationNotify = 0xF084FC20;  // bnet.protocol.channel_invitation.ChannelInvitationNotify
 constexpr uint32_t kChallengeNotify = 0xBBDA171F;      // bnet.protocol.challenge.ChallengeNotify
                                                        // (the listener the retail client actually imports for the
                                                        //  web-auth challenge; OnExternalChallenge = method 3)
