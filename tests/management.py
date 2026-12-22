@@ -670,6 +670,27 @@ class Management(unittest.TestCase):
         self.call("play", "program_missing", 3)
         self.assertEqual(self.event["service"], "game")
 
+    def test_play_outdated_game_server(self):
+        self.play_setup()
+        config = json.loads((self.root / "play.json").read_text(encoding="utf-8"))
+        del config["GameServer"]
+        (self.root / "play.json").write_text(json.dumps(config), encoding="utf-8")
+        checkout = self.root / "checkout"
+        server = checkout / "build/desktop/full" / ("d3_full_server" + (".exe" if sys.platform == "win32" else ""))
+        server.parent.mkdir(parents=True)
+        server.write_bytes(b"stand-in")
+        source = checkout / "game" / "full_main.cpp"
+        source.parent.mkdir()
+        source.write_bytes(b"one")
+        self.call("play", "game_server_outdated", 3)  # Built before the list existed.
+        self.assertEqual(self.event["service"], "game")
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "game"))
+        from link_full import write_sources
+        write_sources(checkout, server.parent / "built-from.txt")
+        self.assertEqual(self.lines(self.play())[-1]["code"], "client_unsupported")  # Past the check.
+        source.write_bytes(b"two")
+        self.call("play", "game_server_outdated", 3)
+
     def test_play_join_setup(self):
         # Joining needs no game data and no NSDiablo3Decomp checkout. The launcher
         # may come from the bin folder of a release package.

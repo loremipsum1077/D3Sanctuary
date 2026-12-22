@@ -149,9 +149,22 @@ def build_storage(flags, work):
     return objects, sqlite
 
 
+def write_sources(root, target):
+    """List this repository's files that the game server is built from, with their
+    hashes. Play compares them, so it never runs a server built from older ones."""
+    paths = [path for folder in ("game", "sql", "src/storage", "tools/d3-local-launch")
+             for path in sorted((root / folder).rglob("*"))
+             if path.is_file() and path.suffix in (".cpp", ".hpp", ".h", ".inc", ".py", ".sql", ".txt")]
+    target.write_text("".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()} {path.relative_to(root).as_posix()}\n"
+                              for path in paths), encoding="utf-8", newline="\n")
+
+
 def build_full(flags, src, simde, output):
     work = output / "full"
     work.mkdir(parents=True, exist_ok=True)
+    built_from = work / "built-from.txt"
+    built_from.unlink(missing_ok=True)
+    write_sources(ROOT, work / "sources.txt")  # Before compiling, in case a file changes meanwhile.
     for stale in work.glob("overlay_*"):
         stale.unlink()
     prepare_placement(src, work)
@@ -211,4 +224,5 @@ def build_full(flags, src, simde, output):
     print(f"full: linked units={len(core)} client_units={len(shared)} library_units={len(extra)} library_failures={len(skipped)} "
           f"unresolved=0 forwarded={len(report['aliases'])} absent={len(absent)} stubs={len(kinds)} code={count('code')} data={count('data')} "
           f"imports={count('import')}", flush=True)
+    (work / "sources.txt").replace(built_from)
     return work / executable

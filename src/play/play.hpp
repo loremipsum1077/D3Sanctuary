@@ -59,6 +59,7 @@ inline std::string json_string(const std::string& text) {
 struct Config {
     fs::path checkout, client, game_data, decomp, python = "python";
     fs::path game_server, launcher;
+    bool own_game_server = false;  // GameServer names a program, so its age is the player's business.
 };
 
 class Failure : public std::runtime_error {
@@ -124,13 +125,29 @@ inline Config read_config(const fs::path& root, bool joining = false) {
     };
     const auto& c = config.checkout;
     config.game_server = path("GameServer", false);
-    if (config.game_server.empty()) config.game_server = exe(c / "build/desktop/full/d3_full_server");
+    config.own_game_server = !config.game_server.empty();
+    if (!config.own_game_server) config.game_server = exe(c / "build/desktop/full/d3_full_server");
     config.launcher = path("Launcher", false);
     if (config.launcher.empty())
         config.launcher = first({exe(c / "build/local-launch/Release/d3-local-launch"),
                                  exe(c / "build/local-launch/d3-local-launch"),
                                  exe(c / "bin/d3-local-launch")});  // A release package.
     return config;
+}
+
+// The build lists the files it used in built-from.txt beside the game server
+// (game/link_full.py). A server without the list, or whose files have changed
+// since, is out of date: an older one may not even serve players.
+inline bool game_server_current(const Config& config) {
+    std::ifstream list(config.game_server.parent_path() / "built-from.txt", std::ios::binary);
+    std::string line;
+    bool any = false;
+    while (std::getline(list, line)) {
+        const auto file = line.size() > 65 ? config.checkout / fs::u8path(line.substr(65)) : fs::path();
+        if (file.empty() || !fs::is_regular_file(file) || sha256_file(file) != line.substr(0, 64)) return false;
+        any = true;
+    }
+    return any;
 }
 
 inline std::string utc_stamp() {
@@ -347,6 +364,7 @@ private:
             if (!fs::is_regular_file(path)) throw Failure(code, 3, service);
         };
         need(config_.game_server, "program_missing", "game");
+        if (!config_.own_game_server && !game_server_current(config_)) throw Failure("game_server_outdated", 3, "game");
         for (const char* script : {"tools/pc_messages.py", "tools/pc_actors.py"})
             need(config_.checkout / script, "program_missing", "scripts");
 #ifndef _WIN32

@@ -18,7 +18,8 @@ program, so each player builds it on their own computer and keeps it there.
 2. Install the tools the game server needs: Visual Studio 2022 or its Build Tools with **Desktop development with C++**
    and **C++ Clang tools for Windows**, and Python 3.10 or newer on the path. CMake comes with Visual Studio.
 3. Run `Build-GameServer.cmd`. For a checkout somewhere else, run `Build-GameServer.cmd -Decomp <folder>`. It looks for
-   the tools, downloads SIMDe and SQLite with pinned hashes, and builds `build/desktop/full/d3_full_server.exe`.
+   the tools, downloads SIMDe and SQLite with pinned hashes, and builds `build/desktop/full/d3_full_server.exe`. In a
+   clone it builds the launcher too. Run it again after every update of the folder.
 4. In [TownPortal](https://github.com/loremipsum1077/D3TownPortal), open **Play** and choose the unpacked folder as the
    D3Sanctuary checkout. Or write `play.json` yourself ([play](PLAY.md#setup)).
 
