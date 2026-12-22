@@ -13,14 +13,18 @@ program, so each player builds it on their own computer and keeps it there.
 
 ## Use a release
 
+[TownPortal](https://github.com/loremipsum1077/D3TownPortal) does all of this for you. These steps are for playing without
+it, or for its **Use my own server folders** option in Advanced mode.
+
 1. Unpack the zip into a folder you can write to, beside your
    [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp) checkout named `NSDiablo3Decomp`.
 2. Install the tools the game server needs: Visual Studio 2022 or its Build Tools with **Desktop development with C++**
    and **C++ Clang tools for Windows**, and Python 3.10 or newer on the path. CMake comes with Visual Studio.
 3. Run `Build-GameServer.cmd`. For a checkout somewhere else, run `Build-GameServer.cmd -Decomp <folder>`. It looks for
-   the tools, downloads SIMDe and SQLite with pinned hashes, and builds `build/desktop/full/d3_full_server.exe`.
-4. In [TownPortal](https://github.com/loremipsum1077/D3TownPortal), open **Play** and choose the unpacked folder as the
-   D3Sanctuary checkout. Or write `play.json` yourself ([play](PLAY.md#setup)).
+   the tools, downloads SIMDe and SQLite with pinned hashes, and builds `build/desktop/full/d3_full_server.exe`. In a
+   clone it builds the launcher too. Run it again after every update of the folder.
+4. Write `play.json` and run `bin/d3sanctuary.exe play` ([play](PLAY.md#setup)). In TownPortal, choose the unpacked
+   folder under **Use my own server folders** instead.
 
 To join a friend's game, only step 1 (without NSDiablo3Decomp) and step 4 are needed.
 

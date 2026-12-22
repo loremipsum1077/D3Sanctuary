@@ -33,6 +33,10 @@ game server (`game/link_server.py ... --full`) and the guarded launcher (`tools/
 The first run makes the message tables and the PC actor list in `generated/` from your own game server and client,
 which takes a few minutes. They are made again when either program changes.
 
+The build lists the files it used in `built-from.txt` beside the game server. When one of them has changed since, for
+example after a `git pull`, play stops with `game_server_outdated`: run `Build-GameServer.cmd` again. A program named
+by `GameServer` is not checked.
+
 ## Running
 
 ```sh

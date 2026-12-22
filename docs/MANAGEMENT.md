@@ -117,7 +117,7 @@ Pass arguments individually. Read newline-delimited JSON continuously. Each shor
 |---|---|
 | 0 | simulation_complete, configured, started (event), running, stopped, data_ready, record_loaded, backed_up, restored, report_written, heroes_listed, settings_listed, settings_saved, account_created, password_set, password_removed, account_renamed, account_deleted |
 | 2 | invalid_arguments, invalid_name, invalid_password, unknown_setting, invalid_setting_value |
-| 3 | setup_required, runtime_unavailable (plain start), saves_unavailable (no saves to back up), backup_missing, account_missing, data_unprepared, indexed_only, record_missing, play_unconfigured, play_config_invalid, settings_invalid (play), host_unavailable, program_missing, decomp_missing, game_data_missing, client_missing, client_unsupported |
+| 3 | setup_required, runtime_unavailable (plain start), saves_unavailable (no saves to back up), backup_missing, account_missing, data_unprepared, indexed_only, record_missing, play_unconfigured, play_config_invalid, settings_invalid (play), host_unavailable, program_missing, game_server_outdated, decomp_missing, game_data_missing, client_missing, client_unsupported |
 | 4 | account_exists, busy, already_running, heartbeat_stale, stop_timeout, saves_in_use, port_in_use |
 | 5 | storage_error, settings_invalid (settings), invalid_provider, record_unreadable, data_setup_failed, backup_invalid |
 | 6 | scene_failed, spawn_failed, schedule_failed, movement_failed, simulation_failed, shutdown_failed, tables_failed, service_failed, service_timeout, client_failed |

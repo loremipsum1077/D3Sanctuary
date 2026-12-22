@@ -76,10 +76,18 @@ if (!$Simde) {
     }
 }
 
+# A release package has the launcher in bin. A clone builds its own.
+if (!(Test-Path -LiteralPath (Join-Path $root 'bin/d3-local-launch.exe'))) {
+    Write-Host 'Building the launcher'
+    & cmake.exe -S (Join-Path $root 'tools/d3-local-launch') -B (Join-Path $root 'build/local-launch') -A x64
+    if (!$LASTEXITCODE) { & cmake.exe --build (Join-Path $root 'build/local-launch') --config Release }
+    if ($LASTEXITCODE) { Stop-Build 'The launcher was not built. The error is above.' }
+}
+
 Write-Host 'Building the game server. The first build takes several minutes.'
 & python.exe (Join-Path $root 'game/link_server.py') $Decomp $Simde --full
 if ($LASTEXITCODE) { Stop-Build 'The game server was not built. The error is above.' }
 $server = Join-Path $root 'build/desktop/full/d3_full_server.exe'
 if (!(Test-Path -LiteralPath $server)) { Stop-Build 'The game server was not built.' }
-Write-Host "Done. In TownPortal, open Play and choose this folder as the D3Sanctuary checkout:"
+Write-Host "Done. Use this folder as Checkout in play.json, or in TownPortal under Use my own server folders:"
 Write-Host "  $root"
