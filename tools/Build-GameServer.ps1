@@ -89,5 +89,5 @@ Write-Host 'Building the game server. The first build takes several minutes.'
 if ($LASTEXITCODE) { Stop-Build 'The game server was not built. The error is above.' }
 $server = Join-Path $root 'build/desktop/full/d3_full_server.exe'
 if (!(Test-Path -LiteralPath $server)) { Stop-Build 'The game server was not built.' }
-Write-Host "Done. In TownPortal, open Play and choose this folder as the D3Sanctuary checkout:"
+Write-Host "Done. Use this folder as Checkout in play.json, or in TownPortal under Use my own server folders:"
 Write-Host "  $root"
