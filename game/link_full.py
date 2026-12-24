@@ -147,7 +147,7 @@ def build_full(tools, flags, src, simde, output):
     hosts = [HERE / name for name in HOST] + sorted(HERE.glob("full_*.cpp"))
     for path in hosts:  # The host changes often and depends on local headers.
         (work / (hashlib.sha256(path.name.encode()).hexdigest()[:16] + ".obj")).unlink(missing_ok=True)
-    built, failed = compile_cached(tools, flags, dict.fromkeys(hosts, ["/I", str(sqlite)]), work, src)
+    built, failed = compile_cached(tools, flags, dict.fromkeys(hosts, ["/DD3_FULL_LINK", "/I", str(sqlite)]), work, src)
     host.update(built)
     if failed:
         raise ValueError(f"Desktop host failed to compile: {failed}")

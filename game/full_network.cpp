@@ -1,6 +1,5 @@
 // Address helpers for the recovered network code. No socket call exists here:
 // those stay generated stubs, so this process cannot reach another machine.
-#define _SSIZE_T_DEFINED  // The console headers below bring their own ssize_t.
 #include <cstdio>
 #include <cstdlib>
 #include "NintendoSDK/Include/nn/nifm/nifm_Api.h"

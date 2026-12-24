@@ -71,7 +71,9 @@ nn::Result MountSaveData(const char*, const nn::account::Uid&) { return no_user(
 }
 
 #include "full_stubs.hpp"
+#ifdef _MSC_VER  // Some units declare Sleep without its result. Only Microsoft's symbol names tell them apart.
 namespace Blizzard::Process { void Sleep(uint32 milliseconds) { pause_milliseconds(milliseconds); } }
+#endif
 
 // The loader found no readable archive. There is no dialog to show.
 #include <cstdio>

@@ -4,6 +4,9 @@
 #include <thread>
 #include <type_traits>
 #include "clock_types.inc"
+#ifdef D3_FULL_LINK
+#include "full_stubs.hpp"
+#endif
 
 // Only elapsed time and sleeps. Game ticks remain under simulation control.
 int64_t desktop_ticks() {
@@ -21,8 +24,13 @@ TimeSpan ConvertToTimeSpan(Tick tick) {
     return span;
 }
 void SleepThread(TimeSpan delay) {
+#ifdef D3_FULL_LINK
+    // The engine's own Sleep ends here. Wait as exactly as the rest of the server.
+    if (delay.GetNanoSeconds() > 0) pause_milliseconds(unsigned((delay.GetNanoSeconds() + 999999) / 1000000));
+#else
     if (delay.GetNanoSeconds() > 0)
         std::this_thread::sleep_for(std::chrono::nanoseconds(delay.GetNanoSeconds()));
+#endif
 }
 }
 
