@@ -5,6 +5,10 @@ from pathlib import Path
 
 BLZ = "Contrib/Contrib/blz/include/blz/"
 EDITS = {
+    # llvm-mingw's own headers define this type too.
+    "NintendoSDK/Include/nn/socket/sys/socket.h": (
+        "typedef long ssize_t;",
+        "#ifndef _SSIZE_T_DEFINED\n#define _SSIZE_T_DEFINED\ntypedef long ssize_t;\n#endif"),
     "Contrib/Contrib/Zlib/zconf.h": ("unsigned long  uLong;", "unsigned long long  uLong;"),
     BLZ + "mutex.h": ("unsigned long __opaque[4]", "unsigned long long __opaque[4]"),
     BLZ + "semaphore.h": ("unsigned long __opaque[5]", "unsigned long long __opaque[5]"),

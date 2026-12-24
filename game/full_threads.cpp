@@ -36,19 +36,19 @@ struct Recursive {
 
     bool enter(bool wait) {
         const DWORD self = GetCurrentThreadId();
-        if (recursive && ReadNoFence(reinterpret_cast<volatile LONG*>(&owner)) == static_cast<LONG>(self)) {
+        if (recursive && __atomic_load_n(&owner, __ATOMIC_RELAXED) == self) {
             ++depth;
             return true;
         }
         if (wait) AcquireSRWLockExclusive(&lock);
         else if (!TryAcquireSRWLockExclusive(&lock)) return false;
-        WriteNoFence(reinterpret_cast<volatile LONG*>(&owner), static_cast<LONG>(self));
+        __atomic_store_n(&owner, self, __ATOMIC_RELAXED);
         depth = 1;
         return true;
     }
     void leave() {
         if (--depth) return;
-        WriteNoFence(reinterpret_cast<volatile LONG*>(&owner), 0);
+        __atomic_store_n(&owner, 0, __ATOMIC_RELAXED);
         ReleaseSRWLockExclusive(&lock);
     }
 };

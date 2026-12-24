@@ -1,8 +1,8 @@
 # Playing with one command
 
 `d3sanctuary play` starts every program the PC client needs, waits until each one answers, starts the guarded client
-and stops everything when the client closes. It follows the way LocalExile's launcher starts its servers. TownPortal
-will drive it through the JSON events below.
+and stops everything when the client closes. It follows the way LocalExile's launcher starts its servers. [TownPortal](https://github.com/loremipsum1077/D3TownPortal#quick-start)
+does the setup below for you and drives it through the JSON events.
 
 ## Setup
 
