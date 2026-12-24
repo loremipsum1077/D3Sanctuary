@@ -1,0 +1,91 @@
+name: Bug report
+description: Something doesn't work, crashes or looks wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never attach game files**, or anything taken from your copy of the game.
+        A bug report zip and a screenshot are plenty.
+
+        **Watch out for scam comments.** We may ask you to run this project's own programs, for example
+        `d3sanctuary bugreport`.
+        We never ask you to paste a command that downloads and runs something (such as `iex (irm ...)` in
+        PowerShell or `curl ... | sh`). If a comment does, it's malware: don't run it.
+
+        If the problem is in the TownPortal app itself (setup, folders, packs, updates), report it
+        [in D3TownPortal](https://github.com/loremipsum1077/D3TownPortal/issues/new/choose) instead.
+  - type: dropdown
+    id: start
+    attributes:
+      label: How you start the game
+      options:
+        - D3TownPortal
+        - "`d3sanctuary play` from a release package"
+        - Built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: players
+    attributes:
+      label: Who was playing
+      options:
+        - Just me
+        - I was hosting for friends
+        - I joined a friend's game
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where the problem is
+      options:
+        - Starting the server or the game
+        - Login, accounts and heroes
+        - Saves
+        - World and movement
+        - Skills and combat
+        - Items, loot and vendors
+        - Quests and NPCs
+        - More than one player, friends or chat
+        - "Seasons, events or server rules"
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The D3Sanctuary release (for example v0.1.1) or commit, and the D3TownPortal version if you use it.
+      placeholder: Sanctuary v0.1.1, TownPortal v0.2.1
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      description: Your hero's class and level, where you were in the game, and any server rules, events or packs that were on.
+      placeholder: |
+        1. Start a new Wizard and walk to New Tristram
+        2. ...
+  - type: textarea
+    id: log
+    attributes:
+      label: Bug report zip
+      description: In TownPortal, open Logs and create a bug report, or run `d3sanctuary bugreport --data-dir DIR`. Read the zip, then drag it in here.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I checked the [status](https://github.com/loremipsum1077/D3Sanctuary/blob/main/docs/status/README.md) for known gaps, and the open issues.
+          required: true
+        - label: I attached no game files, saves, keys or passwords, and read the zip or log for anything private.
+          required: true

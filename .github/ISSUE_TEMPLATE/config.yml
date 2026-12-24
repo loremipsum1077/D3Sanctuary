@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Problem with the TownPortal app
+    url: https://github.com/loremipsum1077/D3TownPortal/issues/new/choose
+    about: Setup, finding your games, packs, backups and app updates belong to D3TownPortal.
+  - name: What works so far
+    url: https://github.com/loremipsum1077/D3Sanctuary/blob/main/docs/status/README.md
+    about: Every area of the game with what works and what doesn't yet. Check it before opening a bug report.
+  - name: Playing and setup help
+    url: https://github.com/loremipsum1077/D3Sanctuary/blob/main/docs/PLAY.md
+    about: How to set up, start and join a game.
