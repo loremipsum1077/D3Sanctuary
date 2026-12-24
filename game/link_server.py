@@ -139,21 +139,28 @@ def main():
     parser.add_argument("--inventory", action="store_true", help="also measure all server objects")
     parser.add_argument("--bulk", action="store_true", help="include inventory and try Common, Sigma and BlizzardCore")
     parser.add_argument("--full", action="store_true", help="link every unit with generated stubs instead")
+    parser.add_argument("--llvm", type=Path, help="with --full, build with this llvm-mingw folder instead of Visual Studio")
     args = parser.parse_args()
     src = args.checkout.resolve() / "src"
     server = src / "X/Server"
+    if not (server / "Timers.cpp").is_file():
+        parser.error("Expected a Decomp checkout")
     compiler = shutil.which(args.binary)
-    if not compiler or not shutil.which("link.exe") or not (server / "Timers.cpp").is_file():
-        parser.error("Use an x64 VS developer shell with clang-cl and a Decomp checkout")
+    if args.llvm:
+        if not args.full or not (args.llvm / "bin/clang++.exe").is_file():
+            parser.error("--llvm needs --full and an unpacked llvm-mingw folder")
+    elif not compiler or not shutil.which("link.exe"):
+        parser.error("Use an x64 VS developer shell with clang-cl, or pass --llvm")
     if not (args.simde / "simde/arm/neon.h").is_file():
         parser.error("Expected a SIMDe checkout")
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    flags = [compiler, "--driver-mode=cl", "--target=x86_64-pc-windows-msvc",
-             "/nologo", "/w", "/std:c++17", "/EHsc", "/c", "/Gy", "/Gw", "/I", str(src)]
+    options = ["/std:c++17", "/EHsc", "/Gy", "/Gw", "/I", str(src)]
     if args.full:
         from link_full import build_full
-        build_full(flags, src, args.simde, OUTPUT)
+        from toolchains import Llvm, Msvc
+        build_full(Llvm(args.llvm) if args.llvm else Msvc(compiler), options, src, args.simde, OUTPUT)
         return
+    flags = [compiler, "--driver-mode=cl", "--target=x86_64-pc-windows-msvc", "/nologo", "/w", "/c", *options]
     with tempfile.TemporaryDirectory() as scratch:
         prepare_placement(src, scratch)
         sources = [server / unit for unit in UNITS]

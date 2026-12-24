@@ -5,15 +5,13 @@ files and logs are derived from the local checkout. Never commit them."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
-import os
 from pathlib import Path
-import re
 import subprocess
 
 from desktop_overlay import desktop_flags
-from link_inventory import inventory
-from link_stubs import classify, find_absent, find_aliases, generate, read_absent
+from link_stubs import classify, generate, read_absent
 from placement_sources import prepare_placement
+from storage_sources import embed_sql, fetch_sqlite
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -42,7 +40,6 @@ LIBRARIES = {
 LIBRARY_FLAGS = {"pcre": ["/DHAVE_CONFIG_H"],
                  "protobuf": ["/DNDEBUG", "/clang:-funsigned-char"]}
 HOST = ("desktop_clock.cpp",)
-SYSTEM = ("kernel32.lib", "synchronization.lib", "ws2_32.lib")
 
 
 def sources(src):
@@ -72,7 +69,7 @@ def fingerprint(src, flags, scratch):
     return digest.hexdigest()
 
 
-def compile_cached(flags, jobs, work, root):
+def compile_cached(tools, flags, jobs, work, root):
     """Compile {source: extra flags} into named objects. Return objects and first errors."""
     def build(item):
         path, extra = item
@@ -80,8 +77,8 @@ def compile_cached(flags, jobs, work, root):
         obj = work / (hashlib.sha256(name.encode()).hexdigest()[:16] + ".obj")
         if obj.is_file() and obj.stat().st_mtime_ns > path.stat().st_mtime_ns:
             return name, obj, None
-        result = subprocess.run([*flags, *extra, "/clang:-ferror-limit=1", "/Fo" + str(obj), str(path)],
-                                cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        result = subprocess.run(tools.compile([*flags, *extra, "/clang:-ferror-limit=1"], path, obj), cwd=work,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if not result.returncode:
             return name, obj, None
         obj.unlink(missing_ok=True)
@@ -99,51 +96,12 @@ def compile_cached(flags, jobs, work, root):
     return objects, failures
 
 
-def link(work, objects, output):
-    response = work / "objects.rsp"
-    response.write_text("\n".join(objects), encoding="ascii")
-    return subprocess.run(["link.exe", "/nologo", "/opt:noref", "/incremental:no", "/subsystem:console",
-                           "/stack:8388608", "/debug:full", "/map:" + output + ".map", "/out:" + output,
-                           "@" + response.name, *SYSTEM],
-                          cwd=work, env={**os.environ, "VSLANG": "1033"},
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-
-
-def unresolved(work, objects):
-    """Return the readable inventory for one diagnostic link."""
-    result = link(work, objects, "inventory.exe")
-    if not result.returncode:
-        return {"unresolved": 0, "families": {}, "symbols": {}}
-    return inventory(result.stdout.decode(errors="replace"), objects)
-
-
-def defined_names(work, executable, missing):
-    """Read the definitions that share a name with a missing function."""
-    wanted = {symbol.partition("@@")[0] for symbol in missing if symbol.startswith("?") and symbol[1] != "?"}
-    found = set()
-    for line in (work / (executable + ".map")).read_text(errors="replace").splitlines():
-        match = re.match(r"\s+[0-9a-f]{4}:[0-9a-f]{8}\s+(\?\S+)\s+[0-9a-f]{16}\s", line)
-        if match and match[1].partition("@@")[0] in wanted and match[1] not in missing:
-            found.add(match[1])
-    (work / "names.txt").write_text("\n".join(sorted(found)), encoding="ascii")
-    text = subprocess.run(["undname.exe", "names.txt"], cwd=work, check=True, capture_output=True,
-                          text=True, env={**os.environ, "VSLANG": "1033"}).stdout.splitlines()
-    readable = [line.strip() for line in text if "__cdecl " in line or "__vectorcall " in line]
-    if len(readable) != len(found):
-        raise ValueError("Review the undecorated definition names")
-    return dict(zip(sorted(found), readable))
-
-
-def build_storage(flags, work):
+def build_storage(tools, work):
     """SQLite and the SQL files for the saves, as the CMake build makes them.
     Returns the objects and the folder of sqlite3.h."""
-    subprocess.run(["cmake", "-DSQL_DIR=" + str(ROOT / "sql"), "-DOUTPUT=" + str(work / "sql_files.hpp"),
-                    "-P", str(ROOT / "cmake/EmbedSql.cmake")], check=True)
-    fetched = subprocess.run(["cmake", "-DDEST=" + str(work / "_deps"), "-P", str(ROOT / "cmake/FetchSqlite.cmake")],
-                             check=True, capture_output=True, text=True)
-    sqlite = Path(fetched.stderr.strip().splitlines()[-1])  # CMake prints messages on stderr.
-    plain = [*flags[:3], "/nologo", "/w", "/c", "/O2", "/Gy", *SQLITE_DEFINES]
-    objects, failed = compile_cached(plain, {sqlite / "sqlite3.c": []}, work, work)
+    embed_sql(ROOT / "sql", work / "sql_files.hpp")
+    sqlite = fetch_sqlite(ROOT / "cmake/FetchSqlite.cmake", work / "_deps")
+    objects, failed = compile_cached(tools, ["/O2", "/Gy", *SQLITE_DEFINES], {sqlite / "sqlite3.c": []}, work, work)
     if failed:
         raise ValueError(f"SQLite failed to compile: {failed}")
     return objects, sqlite
@@ -159,7 +117,7 @@ def write_sources(root, target):
                               for path in paths), encoding="utf-8", newline="\n")
 
 
-def build_full(flags, src, simde, output):
+def build_full(tools, flags, src, simde, output):
     work = output / "full"
     work.mkdir(parents=True, exist_ok=True)
     built_from = work / "built-from.txt"
@@ -170,50 +128,53 @@ def build_full(flags, src, simde, output):
     prepare_placement(src, work)
     flags = [*flags, "/DPCRE_STATIC", "/I", str(work), "/I", str(HERE),
              *desktop_flags(src, work, simde, True, whole=True)]
-    stamp, current = work / "stamp.txt", fingerprint(src, flags, work)
+    stamp, current = work / "stamp.txt", fingerprint(src, tools.compile(flags, "", ""), work)
     if not stamp.is_file() or stamp.read_text() != current:
         for obj in work.glob("*.obj"):
             obj.unlink()
         stamp.write_text(current)
 
     core, client, libraries = sources(src)
-    units, failed = compile_cached(flags, dict.fromkeys(core, []), work, src)
+    units, failed = compile_cached(tools, flags, dict.fromkeys(core, []), work, src)
     if failed:
         raise ValueError(f"Recovered units failed to compile: {failed}")
-    shared, failed = compile_cached(flags, dict.fromkeys(client, []), work, src)
+    shared, failed = compile_cached(tools, flags, dict.fromkeys(client, []), work, src)
     if failed:
         raise ValueError(f"Definition units failed to compile: {failed}")
     units.update(shared)
-    extra, skipped = compile_cached(flags, libraries, work, src)
-    host, sqlite = build_storage(flags, work)
+    extra, skipped = compile_cached(tools, flags, libraries, work, src)
+    host, sqlite = build_storage(tools, work)
     hosts = [HERE / name for name in HOST] + sorted(HERE.glob("full_*.cpp"))
     for path in hosts:  # The host changes often and depends on local headers.
         (work / (hashlib.sha256(path.name.encode()).hexdigest()[:16] + ".obj")).unlink(missing_ok=True)
-    built, failed = compile_cached(flags, dict.fromkeys(hosts, ["/I", str(sqlite)]), work, src)
+    built, failed = compile_cached(tools, flags, dict.fromkeys(hosts, ["/I", str(sqlite)]), work, src)
     host.update(built)
     if failed:
         raise ValueError(f"Desktop host failed to compile: {failed}")
     report = {"units": len(core), "client_units": len(shared), "library_units": len(extra), "library_failures": skipped}
 
-    missing = unresolved(work, {**units, **extra, **host})["symbols"]
+    objects = {**units, **extra, **host}
+    result = tools.link(work, objects, "inventory.exe")
+    missing = tools.missing(result.stdout.decode(errors="replace"), objects) if result.returncode else {}
     missing.pop("d3_stub_data", None)  # The generated file defines its own table.
     names = {symbol: entry["name"] for symbol, entry in missing.items()}
     kinds = {symbol: classify(symbol, name) for symbol, name in names.items()}
     executable = "d3_full_server.exe"
 
-    absent = find_absent(names, read_absent((HERE / "server_absent.txt").read_text(encoding="utf-8")))
+    absent = tools.absent(names, read_absent((HERE / "server_absent.txt").read_text(encoding="utf-8")))
 
     def finish(aliases):
         (work / "stubs.s").write_text(generate(names, aliases, absent), encoding="ascii")
-        subprocess.run([*flags[:3], "/nologo", "/c", "/Fostubs.obj", "stubs.s"], cwd=work, check=True)
-        result = link(work, {**units, **extra, **host, "stubs.obj": "stubs"}, executable)
+        subprocess.run(tools.compile([], "stubs.s", "stubs.obj"), cwd=work, check=True)
+        result = tools.link(work, {**objects, "stubs.obj": "stubs"}, executable)
         if result.returncode:
             raise ValueError("Full link failed:\n" + result.stdout.decode(errors="replace")[:4000])
         return aliases
 
     # The first link lists every definition. Forward what only differs in spelling.
-    finish({})
-    report["aliases"] = finish(find_aliases(names, defined_names(work, executable, names)))
+    report["aliases"] = finish({})
+    if tools.needs_aliases:
+        report["aliases"] = finish(tools.aliases(work, executable, names))
     report["absent"] = sorted(absent.values())
     for symbol in {*report["aliases"], *absent}:
         missing.pop(symbol)

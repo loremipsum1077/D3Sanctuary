@@ -17,9 +17,10 @@ D3Sanctuary is a local Diablo III game server for the Windows retail PC client (
 
 **Use [D3TownPortal](https://github.com/loremipsum1077/D3TownPortal#quick-start).** It is one Windows program. You choose the folders of your two games and press **Play**; it installs this server, builds the game server on your computer and starts everything together. You need:
 
-- your own Windows PC installation of Diablo III 2.8.0.99920 from Battle.net,
-- your own Nintendo Switch 2.7.7 copy, [unpacked](https://github.com/loremipsum1077/D3TownPortal#unpack-your-switch-game), for the game logic and data,
-- Microsoft's free C++ build tools. TownPortal offers to install them.
+- your own Windows PC installation of Diablo III 2.8.0.99920 from Battle.net, and
+- your own Nintendo Switch 2.7.7 copy, [unpacked](https://github.com/loremipsum1077/D3TownPortal#unpack-your-switch-game), for the game logic and data.
+
+TownPortal gets the compiler and everything else by itself.
 
 A friend who only joins your game needs the PC game and TownPortal, and builds nothing.
 
@@ -27,7 +28,7 @@ At the game's login page, type any made-up name and password. This server checks
 
 ### Without TownPortal
 
-Install Visual Studio 2022 with the C++, Clang and CMake tools, and Python 3.10 or newer. Unpack a [release package](docs/RELEASES.md) beside your [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp) checkout and run `Build-GameServer.cmd`. Then `d3sanctuary play` starts the servers and the guarded client and stops them when the client closes ([play](docs/PLAY.md)).
+Install Visual Studio 2022 with the C++, Clang and CMake tools, and Python 3.10 or newer. Instead of Visual Studio you can unpack [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) 20261117 and pass its folder to `tools/Build-GameServer.ps1` with `-Llvm`. Unpack a [release package](docs/RELEASES.md) beside your [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp) checkout and run `Build-GameServer.cmd`. Then `d3sanctuary play` starts the servers and the guarded client and stops them when the client closes ([play](docs/PLAY.md)).
 
 ## What works
 

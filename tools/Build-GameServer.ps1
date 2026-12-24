@@ -4,6 +4,7 @@
 param(
     [string]$Decomp = '',
     [string]$Simde = '',   # Optional folder of SIMDe 0.8.2, instead of a download.
+    [string]$Llvm = '',    # Optional folder of llvm-mingw. Visual Studio is not needed then.
     [switch]$CheckOnly     # Only look for the tools.
 )
 $ErrorActionPreference = 'Stop'
@@ -22,31 +23,36 @@ if (!(Test-Path -LiteralPath (Join-Path $Decomp 'src/X/Server/Timers.cpp'))) {
 }
 $Decomp = (Resolve-Path -LiteralPath $Decomp).Path
 
-# Visual Studio with the C++ tools, then its x64 developer environment.
-$finder = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-$studio = if (Test-Path -LiteralPath $finder) {
-    & $finder -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
-        Select-Object -First 1
+if ($Llvm) {
+    if (!(Test-Path -LiteralPath (Join-Path $Llvm 'bin/clang++.exe'))) { Stop-Build 'llvm-mingw was not found. Pass its unpacked folder, the one that holds bin.' }
 }
-if (!$studio) { Stop-Build 'Install Visual Studio 2022 or its Build Tools with "Desktop development with C++".' }
-# A stray quote in PATH breaks vcvars64.bat, which also expects vswhere.exe on it.
-$env:PATH = $env:PATH.Replace('"', '') + ';' + (Split-Path -Parent $finder)
-$setup = Join-Path $studio 'VC\Auxiliary\Build\vcvars64.bat'
-foreach ($line in cmd /d /c "`"$setup`" >nul && set") {
-    $name, $value = $line -split '=', 2
-    if ($name -and $null -ne $value) { [Environment]::SetEnvironmentVariable($name, $value) }
+else {
+    # Visual Studio with the C++ tools, then its x64 developer environment.
+    $finder = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $studio = if (Test-Path -LiteralPath $finder) {
+        & $finder -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
+            Select-Object -First 1
+    }
+    if (!$studio) { Stop-Build 'Install Visual Studio 2022 or its Build Tools with "Desktop development with C++".' }
+    # A stray quote in PATH breaks vcvars64.bat, which also expects vswhere.exe on it.
+    $env:PATH = $env:PATH.Replace('"', '') + ';' + (Split-Path -Parent $finder)
+    $setup = Join-Path $studio 'VC\Auxiliary\Build\vcvars64.bat'
+    foreach ($line in cmd /d /c "`"$setup`" >nul && set") {
+        $name, $value = $line -split '=', 2
+        if ($name -and $null -ne $value) { [Environment]::SetEnvironmentVariable($name, $value) }
+    }
+    $extra = @(
+        (Join-Path $studio 'VC\Tools\Llvm\x64\bin'),
+        (Join-Path $env:ProgramFiles 'LLVM\bin'),
+        (Join-Path $studio 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin')
+    ) | Where-Object { Test-Path -LiteralPath $_ }
+    $env:PATH = (@($env:PATH) + $extra) -join ';'
+    if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { Stop-Build 'The Visual Studio C++ tools did not start. Repair Visual Studio and retry.' }
+    if (!(Get-Command clang-cl.exe -ErrorAction SilentlyContinue)) {
+        Stop-Build 'clang-cl was not found. Add "C++ Clang tools for Windows" in the Visual Studio Installer, or install LLVM.'
+    }
+    if (!(Get-Command cmake.exe -ErrorAction SilentlyContinue)) { Stop-Build 'CMake was not found. Add "C++ CMake tools for Windows" in the Visual Studio Installer.' }
 }
-$extra = @(
-    (Join-Path $studio 'VC\Tools\Llvm\x64\bin'),
-    (Join-Path $env:ProgramFiles 'LLVM\bin'),
-    (Join-Path $studio 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin')
-) | Where-Object { Test-Path -LiteralPath $_ }
-$env:PATH = (@($env:PATH) + $extra) -join ';'
-if (!(Get-Command link.exe -ErrorAction SilentlyContinue)) { Stop-Build 'The Visual Studio C++ tools did not start. Repair Visual Studio and retry.' }
-if (!(Get-Command clang-cl.exe -ErrorAction SilentlyContinue)) {
-    Stop-Build 'clang-cl was not found. Add "C++ Clang tools for Windows" in the Visual Studio Installer, or install LLVM.'
-}
-if (!(Get-Command cmake.exe -ErrorAction SilentlyContinue)) { Stop-Build 'CMake was not found. Add "C++ CMake tools for Windows" in the Visual Studio Installer.' }
 
 # Without Python, Windows may have a python.exe that only opens the Store.
 $python = $false
@@ -55,7 +61,7 @@ if (Get-Command python.exe -ErrorAction SilentlyContinue) {
     $python = $LASTEXITCODE -eq 0
 }
 if (!$python) { Stop-Build 'Install Python 3.10 or newer from python.org and select "Add python.exe to PATH".' }
-Write-Host 'Found Visual Studio, clang-cl, CMake, Python and NSDiablo3Decomp.'
+Write-Host 'Found the compiler, Python and NSDiablo3Decomp.'
 if ($CheckOnly) { exit 0 }
 
 if (!$Simde) {
@@ -84,8 +90,9 @@ if (!(Test-Path -LiteralPath (Join-Path $root 'bin/d3-local-launch.exe'))) {
     if ($LASTEXITCODE) { Stop-Build 'The launcher was not built. The error is above.' }
 }
 
+$compiler = if ($Llvm) { '--llvm', $Llvm } else { @() }
 Write-Host 'Building the game server. The first build takes several minutes.'
-& python.exe (Join-Path $root 'game/link_server.py') $Decomp $Simde --full
+& python.exe (Join-Path $root 'game/link_server.py') $Decomp $Simde --full @compiler
 if ($LASTEXITCODE) { Stop-Build 'The game server was not built. The error is above.' }
 $server = Join-Path $root 'build/desktop/full/d3_full_server.exe'
 if (!(Test-Path -LiteralPath $server)) { Stop-Build 'The game server was not built.' }
