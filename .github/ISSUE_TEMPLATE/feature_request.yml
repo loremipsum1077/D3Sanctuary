@@ -1,0 +1,60 @@
+name: Feature request
+description: Ask for something new in the server or the game it runs.
+title: "Feature request: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        D3Sanctuary is for local play, alone or with friends. Public servers are out of scope.
+        Please check the [status](https://github.com/loremipsum1077/D3Sanctuary/blob/main/docs/status/README.md) and the [plan](https://github.com/loremipsum1077/D3Sanctuary/blob/main/docs/PLAN.md) first: it may already be there.
+        One request per issue makes each one easier to track.
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do?
+      description: Describe it as a player would see it.
+      placeholder: Let me set how many monsters appear.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it fit?
+      description: Your best guess is fine.
+      options:
+        - Login, accounts and heroes
+        - Saves and backups
+        - World, quests and NPCs
+        - Skills and combat
+        - Items, loot and vendors
+        - More than one player, friends or chat
+        - Seasons and events
+        - Server rules
+        - Commands and setup
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: origin
+    attributes:
+      label: Where is it from?
+      options:
+        - A new idea
+        - The PC game online
+        - "A console version (Switch, PS4)"
+        - Another server or mod
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else
+      description: Values you'd want, how it should work with friends, links or videos showing it. Never attach game files.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I checked the status, the plan and the open issues, and it isn't there yet.
+          required: true
