@@ -37,6 +37,8 @@ ROWS = (0xEA5F3C, 0xEA5F48), (0xEA5F4C, 0xEA6198)  # start-up tables and their l
 
 # Not followed further, each with the reason that it is not entered on a server.
 CLOSED = {
+    0x1a7784: "no texture device on release",
+    0x1aa5e0: "no index buffer handles on release", 0x1b99b4: "no vertex buffer handles on release",
     0x1a77f8: "no texture device", 0x1a782c: "no texture device", 0x1a7860: "no texture device",
     0x1b9830: "vertex buffers", 0x1aa45c: "index buffers",
     0x1b97dc: "vertex upload", 0x1aa380: "index upload",
@@ -263,7 +265,10 @@ def reach(code):
     # Texture D90198 and Sound D93E18 also dispatch +44 through 48B5CC.
     # +38/+44 deserialize and finalize Font, SoundBank, Music, Particle,
     # Appearance and UI. +64 at 48AC1C updates dependencies after loading.
-    indirect = (0x17571c, 0x175750, 0x1897d4, 0x189730, 0x189338, 0x3997ec,
+    # Resource reclamation at 48BC7C and 48BAFC uses D8F920 +8C.
+    # +48 at 48A1AC releases Appearance, Sound, Texture, UI and Music.
+    indirect = (0x17b3d0, 0x399a14, 0x18ddfc, 0x1939e0, 0x397e78,
+                0x17ba7c, 0x17571c, 0x175750, 0x1897d4, 0x189730, 0x189338, 0x3997ec,
                 0x18e2b4, 0x18dd68, 0x18e020, 0x18e1bc, 0x18e094, 0x18e158, 0x18e250,
                 0x181d30, 0x181e84, 0x181e4c, 0x3991b0, 0x3990b8, 0x3992bc,
                 0x397d28, 0x183904, 0x1779f0, 0x176f2c, 0x1777d4, 0x17a5a4, 0x192948)

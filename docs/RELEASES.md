@@ -20,6 +20,7 @@ it, or for its **Use my own server folders** option in Advanced mode.
    [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp) checkout named `NSDiablo3Decomp`.
 2. Install the tools the game server needs: Visual Studio 2022 or its Build Tools with **Desktop development with C++**
    and **C++ Clang tools for Windows**, and Python 3.10 or newer on the path. CMake comes with Visual Studio.
+   Instead of Visual Studio you can use llvm-mingw, as the [README](../README.md) describes.
 3. Run `Build-GameServer.cmd`. For a checkout somewhere else, run `Build-GameServer.cmd -Decomp <folder>`. It looks for
    the tools, downloads SIMDe and SQLite with pinned hashes, and builds `build/desktop/full/d3_full_server.exe`. In a
    clone it builds the launcher too. Run it again after every update of the folder.
