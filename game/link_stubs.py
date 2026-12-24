@@ -16,6 +16,8 @@ def classify(symbol, readable):
     # LLVM's readable names end with the arguments of a function.
     if symbol.startswith("_Z"):
         return "code" if re.search(r"\)(?: const)?(?: \[clone .*\])?$", readable) else "data"
+    if readable.startswith("variable "):  # LLVM's toolchain marks these itself.
+        return "data"
     # Plain C names carry no type. The engine's C services are all functions.
     if not symbol.startswith("?") or FUNCTION.search(readable):
         return "code"

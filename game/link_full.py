@@ -155,7 +155,7 @@ def build_full(tools, flags, src, simde, output):
 
     objects = {**units, **extra, **host}
     result = tools.link(work, objects, "inventory.exe")
-    missing = tools.missing(result.stdout.decode(errors="replace"), objects) if result.returncode else {}
+    missing = tools.missing(result.stdout.decode(errors="replace"), objects, work) if result.returncode else {}
     missing.pop("d3_stub_data", None)  # The generated file defines its own table.
     names = {symbol: entry["name"] for symbol, entry in missing.items()}
     kinds = {symbol: classify(symbol, name) for symbol, name in names.items()}

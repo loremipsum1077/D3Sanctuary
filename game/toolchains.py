@@ -33,7 +33,7 @@ class Msvc:
                     "/stack:8388608", "/debug:full", "/map:" + output + ".map", "/out:" + output,
                     "@" + response.name, "kernel32.lib", "synchronization.lib", "ws2_32.lib"], work)
 
-    def missing(self, log, objects):
+    def missing(self, log, objects, work):
         return inventory(log, objects)["symbols"]
 
     def absent(self, names, listed):
@@ -92,27 +92,36 @@ class Llvm:
 
     def link(self, work, objects, output):
         response = work / "objects.rsp"
-        response.write_text("\n".join(objects), encoding="ascii")
+        # MinGW's start code sets up the last object's globals first. Tables in some
+        # units copy pointers from others, so keep the order Microsoft's linker gives.
+        response.write_text("\n".join(reversed(list(objects))), encoding="ascii")
         return run([self.tool("clang++"), "-static", "-Wl,--stack,8388608", "-Wl,--error-limit=0",
                     "-Wl,--no-demangle", "-Wl,-Map=" + output + ".map", "-o", output, "@" + response.name,
                     "-lws2_32", "-lsynchronization"], work)
 
-    def missing(self, log, objects):
+    def missing(self, log, objects, work):
         symbols, current = {}, None
         for line in log.splitlines():
             if match := UNDEFINED.search(line):
-                current = symbols.setdefault(match[1], {"name": match[1], "objects": set()})
+                current = symbols.setdefault(match[1], {"name": match[1], "objects": set(), "files": set()})
             elif " error: " in line and "linker command failed" not in line:
                 raise ValueError("Unexpected link error: " + line[:180])
             elif current and (match := REFERENCE.search(line)):
                 current["objects"].add(objects.get(match[1], match[1]))
+                current["files"].add(match[1])
         if not symbols:
             raise ValueError("The link failed without a missing name")
         read = subprocess.run([self.tool("llvm-cxxfilt")], input="\n".join(symbols), check=True,
                               capture_output=True, text=True).stdout.splitlines()
         if len(read) != len(symbols):
             raise ValueError("Review the readable names")
-        for entry, name in zip(symbols.values(), read):
+        for symbol, entry, name in zip(symbols, symbols.values(), read):
+            # A plain name does not say what it is. Only variables are reached through .refptr.
+            reference = f".refptr.{symbol}\0".encode()
+            if not symbol.startswith("_Z") and any(reference in (work / file).read_bytes()
+                                                   for file in entry.pop("files") if (work / file).is_file()):
+                name = "variable " + name
+            entry.pop("files", None)
             entry.update(name=name, family=family(name), objects=sorted(entry["objects"]))
         return symbols
 

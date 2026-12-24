@@ -26,6 +26,7 @@ class StubTests(unittest.TestCase):
         ):
             with self.subTest(symbol=symbol):
                 self.assertEqual(module.classify(symbol, readable), expected)
+        self.assertEqual(module.classify("DT_END", "variable DT_END"), "data")
 
     def test_defines_every_symbol_once(self):
         text = module.generate({"?Tick@@YAXH@Z": "void __cdecl Tick(int)", "?group@@3HA": "int group",
