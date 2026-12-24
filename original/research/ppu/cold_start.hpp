@@ -811,6 +811,8 @@ static void cold_import(ppu_context& c,unsigned nid) {
 #include "../game_start/game_start.hpp"
 // During 17A5A4 only the upload arguments consume the untouched buffer IDs.
 static std::set<unsigned> buffer_slots;
+// Both 17A618 and 17B3F4 use the Appearance header + 0x10 as the owner.
+static std::map<unsigned,std::set<unsigned>> appearance_slots;
 static ppu_context* parked_main;
 static unsigned stage=~0u, stage_updates, updates, world_number;
 static bool callback;
@@ -888,17 +890,31 @@ extern "C" bool world_entry(void* state,unsigned pc) {
         c.gpr[3]=0;
         return true;
     }
+    if ((pc==test_console::index_release && (c.lr==0x17b7cc || c.lr==0x17b7e4)) ||
+        (pc==test_console::vertex_release && (c.lr==0x17b7d8 || c.lr==0x17b7f0 || c.lr==0x17b7fc))) {
+        // First handle walk. The CPU lists are freed immediately afterwards.
+        if (c.lr==0x17b7cc) {
+            auto slots=appearance_slots.extract(unsigned(c.gpr[31]));
+            if (slots) for (unsigned slot:slots.mapped()) guard_access(slot,4,true);
+        }
+        CUT_LOG("cut buffer release %08x %08x\n",pc,unsigned(c.lr-4));
+        return true;
+    }
     if (pc==test_console::vertex_buffers || pc==test_console::index_buffers ||
         pc==test_console::vertex_upload || pc==test_console::index_upload) {
         unsigned site=c.lr-4;
         if (site<0x17a754 || site>0x17a8c4) cold_stop(c,pc);
+        auto remember=[&](unsigned slot) {
+            buffer_slots.insert(slot);
+            appearance_slots[unsigned(c.gpr[31])].insert(slot);
+        };
         CUT_LOG("cut buffer %08x %08x\n",pc,site);
         if (pc==test_console::vertex_buffers || pc==test_console::index_buffers) {
             unsigned head=c.gpr[3];
             for (unsigned node=head ? vm_read32(head) : 0;node;node=vm_read32(node+12))
-                buffer_slots.insert(node+4);
+                remember(node+4);
         } else if (site==0x17a884 || site==0x17a8a4 || site==0x17a8c4) {
-            buffer_slots.insert(c.gpr[16]+(site==0x17a884 ? 0 : site==0x17a8a4 ? 4 : 8));
+            remember(c.gpr[16]+(site==0x17a884 ? 0 : site==0x17a8a4 ? 4 : 8));
         }
         return true;
     }
@@ -1609,6 +1625,14 @@ static void test_switches() {
     takeover=true;
     if (world_entry(&sample,0x3ffa1c) || vm_read32(0xf0fc5c)!=1)
         blocked("controller write",0,0);
+    sample.gpr[31]=1024;
+    sample.lr=0x17b7cc;
+    appearance_slots[1024].insert(4096);
+    for (unsigned i=4096;i<4104;i++) guarded.insert(i);
+    if (!world_entry(&sample,test_console::index_release) ||
+        !guard_access(4096,4,false) || guard_access(4100,4,false) || appearance_slots.count(1024))
+        blocked("appearance guard lifetime",0,0);
+    guard_access(4100,4,true);
     takeover=false;
 }
 

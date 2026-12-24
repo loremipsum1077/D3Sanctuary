@@ -212,13 +212,12 @@ class Setup:
             shutil.rmtree(out / old, ignore_errors=True)
         self.say("Translating the PS3 server")
         ppu = RESEARCH / "ppu"
-        # Lists made from the game, which Town Portal's copy of our source leaves out.
-        if not (ROOT / "analysis" / "functions.csv").is_file():
+        # Lists made from the game, which Town Portal's copy of our source leaves out. An older
+        # server's lists do not fit new source, so they are made again with each server.
+        if not (ROOT / "analysis" / "names.csv").is_file():
             (ROOT / "analysis").mkdir(exist_ok=True)
             self.run(log, sys.executable, TOOLS / "function_inventory.py", "--elf", self.elf)
-        if not (RESEARCH / "game_start" / "allowed.inc").is_file():
-            if not (ROOT / "analysis" / "opd.csv").is_file():
-                self.run(log, sys.executable, TOOLS / "analyze_elf.py", "--elf", self.elf)
+            self.run(log, sys.executable, TOOLS / "analyze_elf.py", "--elf", self.elf)
             self.run(log, sys.executable, TOOLS / "server_reach.py", "--elf", self.elf, "--write")
         self.run(log, sys.executable, ppu / "batch.py", self.elf, self.lifter)
         self.run(log, sys.executable, ppu / "audit.py", self.elf, self.lifter)
