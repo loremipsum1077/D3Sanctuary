@@ -84,7 +84,22 @@ extern "C" void* d3_unimplemented(const char* name, void* self, int constructor)
     std::abort();
 }
 
-void pause_milliseconds(unsigned milliseconds) { Sleep(milliseconds); }
+// Sleep() ends on Windows' timer tick, by default every 15.6 ms, so a pause of
+// 16 ms could last 31. The server then missed ticks and the game ran slow.
+void pause_milliseconds(unsigned milliseconds) {
+    struct Timer {
+        HANDLE handle =
+            CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        ~Timer() { if (handle) CloseHandle(handle); }
+    };
+    thread_local Timer timer;
+    LARGE_INTEGER due;
+    due.QuadPart = -10000ll * milliseconds;  // Relative, in units of 100 ns.
+    if (!milliseconds || !timer.handle ||
+        !SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) ||
+        WaitForSingleObject(timer.handle, INFINITE) != WAIT_OBJECT_0)
+        Sleep(milliseconds);  // Windows before 10 1803 has no such timer.
+}
 void watch_crashes() { SetUnhandledExceptionFilter(report_crash); }
 const char* current_stage() { return stage_name; }
 void stage(const char* name) {
