@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(D3Sanctuary VERSION 0.2.1 LANGUAGES CXX)
+project(D3Sanctuary VERSION 0.2.2 LANGUAGES CXX)
 add_library(simulation STATIC src/world.cpp)
 target_include_directories(simulation PUBLIC src)
 target_compile_features(simulation PUBLIC cxx_std_17)
