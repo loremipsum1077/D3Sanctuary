@@ -1,8 +1,10 @@
-"""Server rules (game/full_rules.cpp): compile-only changes to the original server units.
+"""Server rules (game/full_rules.cpp) and fixes for the PC client: compile-only changes to the
+original server units.
 
 Each change finds one exact spot and fails the build if the spot is missing or
 appears more than once, so a different source checkout never gets a half-applied
-rule. With every rule at its default the changed code does what the original did.
+rule. With every rule at its default the changed code does what the original did, apart
+from the PC bag grid and the PC skill requests, which the console game handles differently.
 """
 import re
 
@@ -58,6 +60,38 @@ EDITS = (
     ("X/Server/SGame.cpp",
      "\n        LuaScriptUpdate();\n",
      "\n        LuaScriptUpdate(); { void SanctuaryRulesUpdate(); SanctuaryRulesUpdate(); }\n"),
+    # The PC bag is a grid where most gear is two squares tall. The console gives every item one square.
+    ("X/Common/Items.cpp",
+     "BOOL ItemIsLargeSlotItem(GBID gbidItem)\n{\n    return FALSE;\n}",
+     "BOOL gfSanctuaryOneSquare = FALSE; BOOL ItemIsDrawnAsLargeSlotItem(const GBID gbidItem);\n"
+     "BOOL ItemIsLargeSlotItem(GBID gbidItem)\n{\n"
+     "    return !gfSanctuaryOneSquare && ItemIsDrawnAsLargeSlotItem(gbidItem);\n}"),
+    # Saved items that cover each other move to free squares instead of being deleted.
+    ("X/Common/ActorInventory.cpp",
+     "static ACDID sRestoreItem(\n    ActorCommonData & tACDRestoreTo,\n",
+     '#include "rules_items.inc"\n'
+     "static ACDID sRestoreItem(\n    ActorCommonData & tACDRestoreTo,\n"),
+    ("X/Common/ActorInventory.cpp",
+     "BOOL bFailedDueToSlotOccupied = FALSE;\n",
+     "BOOL bFailedDueToSlotOccupied = FALSE; SanctuaryRestoreSquares tSquares(tACDItem, tLocation.tInvLocation);\n"),
+    # Skills that the PC game starts in another way than the console data says. The server drops the
+    # PC's request unless both agree. Compared in the powers of PC 2.8.0 and Switch 2.7.7.
+    ("X/Common/Powers/PowersCommon.cpp",
+     "    return PowerGeneralTagGetInt(pdefPower, TAG_POWER_TEMPLATE);",
+     "    switch (snoPower)\n    {\n"
+     "    case 102573:  // Summon Zombie Dogs\n"
+     "    case 117402:  // Big Bad Voodoo\n"
+     "    case 72785:   // Fetish Army\n"
+     "    case 77113:   // Energy Twister\n"
+     "    case 462089:  // Raise Dead\n"
+     "    case 462239:  // Revive\n"
+     "        return ANIMATION_POWER;\n"
+     "    case 273941:  // Consecration\n"
+     "    case 453801:  // Command Skeletons\n"
+     "    case 465839:  // Land of the Dead\n"
+     "    case 79607:   // Wrath of the Berserker\n"
+     "        return SECONDARY_ANIMATION_POWER;\n    }\n"
+     "    return PowerGeneralTagGetInt(pdefPower, TAG_POWER_TEMPLATE);"),
     # The chosen follower, when several are out.
     ("X/Common/Player.cpp",
      "return PlayerGetFirstPet(idACDPlayer, PETTYPE_HIRELING, nPos);",
