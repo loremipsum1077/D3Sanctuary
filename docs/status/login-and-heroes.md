@@ -3,6 +3,7 @@
 ## Works
 
 - Local login of the PC client through the login server and the local web challenge ([bgs](../../bgs/README.md)).
+- Logging in again after a logout or a wrong password. The login server closes the old connection when the client asks.
 - Hero creation, the hero list with saved level and equipment, and hero selection.
 - Start Game opens a local match and hands the client to the game server.
 

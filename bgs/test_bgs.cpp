@@ -649,6 +649,29 @@ int main() {
         CHECK(!s.closed());
     }
 
+    // --- ConnectionService.RequestDisconnect (method 7): the server ends the connection ---
+    {
+        Session s;
+        std::string upgrade =
+            "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        s.feed(reinterpret_cast<const uint8_t *>(upgrade.data()), upgrade.size());
+        Header h;
+        h.service_id = 0; h.method_id = 7; h.token = 8;
+        h.service_hash = service_hash::kConnection;
+        ProtoWriter request;
+        request.varint_field(1, 5);
+        auto frame = client_frame(ws::Binary, build_message(h, request.take()));
+        auto reply = s.feed(frame.data(), frame.size());
+        ws::Frame rf; size_t used = 0;
+        CHECK(ws::decode(reply, rf, used) && used == reply.size());
+        Message m = parse_message(rf.payload);
+        CHECK(m.header.service_hash.value() == service_hash::kConnection);
+        CHECK(m.header.method_id == 4); // ForceDisconnect, with the client's code
+        CHECK(m.body == std::vector<uint8_t>({0x08, 0x05}));
+        CHECK(s.closed()); // left open, the client's next login waits forever
+    }
+
     // --- an unknown service is logged and gets an empty OK ---
     {
         Session s;

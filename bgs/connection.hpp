@@ -229,6 +229,7 @@ private:
             log("AccountService.Subscribe -> SubscriptionUpdateResponse");
             return ws::encode(ws::Binary, build_response(msg.header, {}, 0));
         }
+        if (hash == service_hash::kConnection && msg.header.method_id == 7) return handle_request_disconnect(msg);
         if (hash == service_hash::kConnection && msg.header.method_id == 5) {
             // ConnectionService.KeepAlive is declared NO_RESPONSE: the client sends
             // it periodically and expects nothing back. Replying (even an empty OK)
@@ -285,6 +286,30 @@ private:
         resp.client_id.epoch = resp.server_id.epoch;
         resp.server_time = static_cast<uint64_t>(resp.server_id.epoch) * 1000ULL;
         return ws::encode(ws::Binary, build_response(msg.header, resp.serialize(), 0));
+    }
+
+    // ConnectionService.RequestDisconnect (method 7, no response): the client is
+    // done with this connection, after a logout or a login that failed. It waits
+    // for the server to end the connection, and the next login hangs until then.
+    // ForceDisconnect (method 4) hands its error code back before the close.
+    std::vector<uint8_t> handle_request_disconnect(const Message &msg) {
+        uint64_t code = 0;
+        try {
+            ProtoReader in(msg.body);
+            while (!in.done()) {
+                WireType type;
+                if (in.tag(type) == 1 && type == WireType::Varint) code = in.varint();
+                else in.skip(type);
+            }
+        } catch (const std::exception &) {}
+        log("ConnectionService.RequestDisconnect -> ForceDisconnect, closing");
+        ProtoWriter notification;
+        notification.varint_field(1, code);
+        auto out = ws::encode(ws::Binary, build_request(service_hash::kConnection, /*ForceDisconnect*/ 4, server_token_,
+                                                        notification.take()));
+        server_token_ += 2;
+        closed_ = true;
+        return out;
     }
 
     // AuthenticationService.Logon. The 2.8 retail client requires a web-auth round
