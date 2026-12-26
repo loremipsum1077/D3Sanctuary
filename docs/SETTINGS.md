@@ -46,7 +46,7 @@ nothing. They apply to everyone in the game, from the next time the game server 
   anything drops at all (an ordinary monster drops nothing about nine times in ten); the rate multiplies the chance
   of dropping, and then the chance of each item roll that is not already sure. It never goes below the game's own
   rate, so quest items still drop.
-- `weeklyChallengeCache` (on unless you turn it off): a level 70 hero who enters Adventure Mode finds the Challenge
+- `weeklyChallengeCache` (on unless you turn it off): a hero of any level who enters Adventure Mode finds the Challenge
   Rift cache in the bag, once a week from Monday 00:00 UTC. Heroes that share a stash share the cache. With your own
   [challenge files](#challenge-rifts) there is none, because the cache is then won by playing.
 - `allFollowers` (on or off): once your chosen follower is out, the other followers you have hired before come out

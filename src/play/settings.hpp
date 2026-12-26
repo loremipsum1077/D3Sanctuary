@@ -82,7 +82,7 @@ inline const Setting kSettings[] = {
     {"itemDropRate", "Sanctuary.ItemDropRate", Kind::Percent, 100, 100, 10000, "rules",
      "Drop rate (%): how often monsters and chests drop items, gold and potions"},
     {"weeklyChallengeCache", "Sanctuary.WeeklyChallengeCache", Kind::Toggle, 1, 0, 1, "rules",
-     "A free Challenge Rift cache every week for level 70 heroes in Adventure Mode"},
+     "A free Challenge Rift cache every week in Adventure Mode, for heroes of any level"},
     {"allFollowers", "Sanctuary.AllFollowers", Kind::Toggle, 0, 0, 1, "followers",
      "All followers at once: the Templar, Scoundrel and Enchantress you have met come out together"},
 };
