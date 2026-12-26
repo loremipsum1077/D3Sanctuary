@@ -56,8 +56,8 @@ body:
     id: version
     attributes:
       label: Version
-      description: The D3Sanctuary release (for example v0.2.3) or commit, and the D3TownPortal version if you use it.
-      placeholder: Sanctuary v0.2.3, TownPortal v0.3.3
+      description: The D3Sanctuary release (for example v0.2.4) or commit, and the D3TownPortal version if you use it.
+      placeholder: Sanctuary v0.2.4, TownPortal v0.3.4
     validations:
       required: true
   - type: textarea
