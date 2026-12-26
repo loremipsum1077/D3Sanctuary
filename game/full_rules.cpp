@@ -7,12 +7,20 @@
 // through the small changes in game/rules_overlay.py, which call the functions
 // below. With every rule at its default the game behaves exactly as before.
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include "full_challenge.hpp"
+#include "full_guest.hpp"
 #include "X/Common/ActorCommonData.h"
+#include "X/Common/ActorInventory.h"
 #include "X/Common/GameCommonData.h"
+#include "X/Common/GameTemplate.h"
 #include "X/Common/Hireling.h"
 #include "X/Common/HirelingSwig.h"
 #include "X/Common/Player.h"
 #include "X/Common/Powers/PowerAPISwig.h"
+#include "X/Server/LuaScript/ScriptUtil.h"
 #include "X/Sigma/DataStructures/XVar.h"
 
 // From the original server units.
@@ -33,6 +41,41 @@ XVarFloat experience_rate(scope, "ExperienceRate", 1.0f);
 XVarFloat legendary_rate(scope, "LegendaryDropRate", 1.0f);
 XVarFloat item_rate(scope, "ItemDropRate", 1.0f);
 XVarBool all_followers(scope, "AllFollowers", false);
+XVarBool weekly_cache(scope, "WeeklyChallengeCache", true);
+
+// Whether the player supplied challenge files (docs/SETTINGS.md): then the cache is won by playing.
+bool has_challenge_files() {
+    static const bool found = [] {
+        const char* data = std::getenv("D3_DATA_DIR");
+        std::error_code error;
+        if (!data) return false;
+        for (const auto& entry : std::filesystem::directory_iterator(
+                 std::filesystem::u8path(data) / "rift_data", error))
+            if (entry.path().filename().u8string().rfind("challengerift_", 0) == 0 &&
+                entry.path().filename() != "challengerift_config.dat") return true;
+        return false;
+    }();
+    return found;
+}
+
+// Once a week, the cache that a won Challenge Rift gives, straight into the bag.
+// The weeks are those of bgs/challenge.hpp, so adding challenge files later fits in.
+void give_weekly_cache(const Player& player, const ActorCommonData& hero) {
+    constexpr long long kFirstWeek = 1767571200, kWeek = 7 * 24 * 60 * 60;
+    if (!weekly_cache.Get() || challenge_loaded() || has_challenge_files() || !GameIsAdventureMode() ||
+        hero.AttributesGetInt(ATTRIBUTE_LEVEL) < 70)
+        return;
+    const long long now = std::time(nullptr);
+    if (now < kFirstWeek) return;
+    const auto week = static_cast<uint32_t>((now - kFirstWeek) / kWeek + 1);
+    if (!challenge_reward_due(player.nPlayerIndex, week) ||
+        ACDInventoryGetNumEmptySlots(hero, SLOT_PLAYER_BACKPACK) < 2)
+        return;  // A full bag: it comes as soon as there is room.
+    if (ItemGiveToPlayer(player.idPlayerACD, "ChallengeRiftRewardBag", "", "", "", "", "", "") == ACDID_INVALID) return;
+    challenge_reward_given(player.nPlayerIndex, week);
+    std::printf("rules: the weekly Challenge Rift cache, week %u\n", week);
+    std::fflush(stdout);
+}
 
 constexpr int kMaxFollowers = 8;
 
@@ -144,6 +187,7 @@ void SanctuaryRulesUpdate() {
         const ACDID id = player->idPlayerACD;
         ActorCommonData* hero = ACDTryToGet(id);
         if (!hero) continue;
+        give_weekly_cache(*player, *hero);
         const HirelingClass chosen = player->tHirelingStable.eActiveHireling;
         ACDID followers[kMaxFollowers];
         const int count = live_followers(id, followers, kMaxFollowers);
@@ -187,4 +231,30 @@ void SanctuaryRulesUpdate() {
             break;  // One a second.
         }
     }
+}
+
+// --- The PC stash: called from the changes in game/rules_overlay.py ---
+// The PC game counts its stash in whole tabs of 7 by 10 squares: the first one,
+// two more by licence, those bought with gold (five at most) and season rewards.
+// The login server grants the licences: see kContentLicenses in bgs/bgs.hpp.
+static int32 stash_tabs_bought(const ActorCommonData& hero) {
+    return hero.AttributesGetInt(ATTRIBUTE_STASH_TABS_PURCHASED_WITH_GOLD);
+}
+
+void SanctuaryStashSize(ActorCommonData& hero) {
+    constexpr int kSquares = 7 * 10, kFreeTabs = 1 + 2, kMostTabs = 13;
+    const int rewards = hero.AttributesGetInt(ATTRIBUTE_STASH_TABS_REWARDED_FROM_SEASONS) & 0xffff;
+    const int tabs = kFreeTabs + stash_tabs_bought(hero) + rewards;
+    hero.AttributesSetInt(ATTRIBUTE_SHARED_STASH_SLOTS, kSquares * (tabs < kMostTabs ? tabs : kMostTabs));
+}
+
+// The prices that the PC game shows. The console's are lower. 0: none left to buy.
+int32 SanctuaryStashTabPrice(const ActorCommonData& hero) {
+    const int bought = stash_tabs_bought(hero);
+    return bought < 5 ? (bought + 1) * 100000 : 0;
+}
+
+void SanctuaryStashTabBought(ActorCommonData& hero) {
+    hero.AttributesSetInt(ATTRIBUTE_STASH_TABS_PURCHASED_WITH_GOLD, stash_tabs_bought(hero) + 1);
+    SanctuaryStashSize(hero);
 }

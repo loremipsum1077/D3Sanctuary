@@ -3,6 +3,7 @@
 ## Works
 
 - The Act I road, New Tristram and the Slaughtered Calf Inn load with the Switch data.
+- Three places that the console draws with a scene the PC game does not have use the PC scene instead: the Mass Grave, Belial's room and a part of the desert outside Caldeum (that part has not been visited yet).
 - Walking, and resuming in town after the client and all servers restart.
 
 ## Partly working

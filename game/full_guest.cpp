@@ -211,8 +211,12 @@ void PartyUpdateCachedRemotePlayerAccountAndHero(int32 index, OnlineService::Her
     std::lock_guard lock(hero_mutex);
     if (index < 0 || index >= kPartySize || !party[index].hero) return;
     Member& member = party[index];
+    const uint32_t rewarded = member.account->digest().challenge_rift_account_data().last_challenge_reward_earned();
     *member.account = account_in;
     *member.hero = hero_in;
+    // The game keeps this week only in Challenge Rifts, so an ordinary save would forget it.
+    auto& challenge = *member.account->mutable_digest()->mutable_challenge_rift_account_data();
+    if (challenge.last_challenge_reward_earned() < rewarded) challenge.set_last_challenge_reward_earned(rewarded);
     // The server writes the whole name buffer. Restore the stored identity.
     member.hero->mutable_digest()->set_hero_name(member.stored.name.c_str());
     member.hero->mutable_digest()->mutable_hero_id()->set_id_low(member.stored.id);
@@ -302,6 +306,18 @@ int join_party(const std::string& store, unsigned long long id, std::string& why
 void leave_party(int slot) {
     std::lock_guard lock(hero_mutex);
     if (slot >= 0 && slot < kPartySize) clear(party[slot]);
+}
+
+bool challenge_reward_due(int index, uint32_t number) {
+    std::lock_guard lock(hero_mutex);
+    return index >= 0 && index < kPartySize && party[index].account &&
+           party[index].account->digest().challenge_rift_account_data().last_challenge_reward_earned() < number;
+}
+
+void challenge_reward_given(int index, uint32_t number) {
+    std::lock_guard lock(hero_mutex);
+    if (index < 0 || index >= kPartySize || !party[index].account) return;
+    party[index].account->mutable_digest()->mutable_challenge_rift_account_data()->set_last_challenge_reward_earned(number);
 }
 
 int party_count() {

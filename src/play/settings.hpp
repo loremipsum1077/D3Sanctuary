@@ -36,7 +36,10 @@ inline const Setting kSettings[] = {
      "Darkening of Tristram: -1 by the calendar (January), 0 announced, 1 running"},
     {"anniversaryBuff", "Perk.AnniversaryEnabled", Kind::Toggle, 0, 0, 1, "event",
      "Anniversary buff (the experience and magic find bonus of the Darkening of Tristram)"},
-    {"communityEvent", "Perk.CommunityEventEnabled", Kind::Toggle, 0, 0, 1, "event", "Community event buffs"},
+    // Off in the game itself, which Blizzard's servers switched on. The Altar of Rites and
+    // the Visions of Enmity need it, so here it is on unless the player turns it off.
+    {"communityEvent", "Perk.CommunityEventEnabled", Kind::Toggle, 1, 0, 1, "event",
+     "Community buffs and season themes: needed for everything in those two groups"},
     {"communityEventSeasonOnly", "Perk.CommunityEventSeasonOnly", Kind::Toggle, 0, 0, 1, "event",
      "Community event buffs for seasonal heroes only"},
     {"bonusExperience", "Perk.CommunityEventXP", Kind::Percent, 0, 0, 1000, "buff", "Bonus experience (%)"},
@@ -65,9 +68,11 @@ inline const Setting kSettings[] = {
     {"soulShards", "Perk.CommunityEventSoulShards", Kind::Toggle, 0, 0, 1, "theme", "Soul shards"},
     {"swarmRifts", "Perk.CommunityEventSwarmRifts", Kind::Toggle, 0, 0, 1, "theme", "Swarm rifts"},
     {"sanctifiedItems", "Perk.CommunityEventSanctifiedItems", Kind::Toggle, 0, 0, 1, "theme", "Sanctified items"},
-    {"darkAlchemy", "Perk.CommunityEventDarkAlchemy", Kind::Toggle, 1, 0, 1, "theme", "Dark alchemy"},
+    {"darkAlchemy", "Perk.CommunityEventDarkAlchemy", Kind::Toggle, 1, 0, 1, "theme",
+     "Altar of Rites, in New Tristram in Adventure Mode"},
     {"paragonCap", "Perk.CommunityEventParagonCap", Kind::Toggle, 0, 0, 1, "theme", "Paragon cap"},
-    {"nestedRifts", "Perk.CommunityEventNestingPortals", Kind::Toggle, 1, 0, 1, "theme", "Nesting portals"},
+    {"nestedRifts", "Perk.CommunityEventNestingPortals", Kind::Toggle, 1, 0, 1, "theme",
+     "Visions of Enmity (portals that monsters sometimes leave behind)"},
     // Server rules: our own settings, not the game's. The game server defines them
     // (game/full_rules.cpp) and the rule changes in game/rules_overlay.py read them.
     {"experienceRate", "Sanctuary.ExperienceRate", Kind::Percent, 100, 0, 10000, "rules",
@@ -76,6 +81,8 @@ inline const Setting kSettings[] = {
      "Legendary and set item drop rate (%)"},
     {"itemDropRate", "Sanctuary.ItemDropRate", Kind::Percent, 100, 100, 10000, "rules",
      "Drop rate (%): how often monsters and chests drop items, gold and potions"},
+    {"weeklyChallengeCache", "Sanctuary.WeeklyChallengeCache", Kind::Toggle, 1, 0, 1, "rules",
+     "A free Challenge Rift cache every week for level 70 heroes in Adventure Mode"},
     {"allFollowers", "Sanctuary.AllFollowers", Kind::Toggle, 0, 0, 1, "followers",
      "All followers at once: the Templar, Scoundrel and Enchantress you have met come out together"},
 };
@@ -165,9 +172,11 @@ inline std::string environment(const Values& values) {
     std::string out;
     for (const auto& setting : kSettings) {
         const auto found = values.find(setting.id);
-        if (found == values.end()) continue;
+        // The game's own default differs for this one, so it is always handed over.
+        if (found == values.end() && std::string(setting.id) != "communityEvent") continue;
         if (!out.empty()) out += ' ';
-        out += std::string(setting.game) + "=" + game_value(setting, found->second);
+        out += std::string(setting.game) + "=" +
+               game_value(setting, found != values.end() ? found->second : setting.fallback);
     }
     return out;
 }

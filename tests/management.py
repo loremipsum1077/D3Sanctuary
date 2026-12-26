@@ -464,6 +464,7 @@ class Management(unittest.TestCase):
         by_id = {s["id"]: s for s in self.event["settings"]}
         self.assertEqual(by_id["season"]["value"], 1)
         self.assertEqual(by_id["darkAlchemy"]["default"], 1)
+        self.assertEqual(by_id["communityEvent"]["value"], 1)  # The Altar of Rites needs it.
         self.assertFalse((self.root / "settings.json").exists())
         self.call("settings", "settings_saved", 0, "--set", "season=30", "--set", "doubleGoblins=1")
         by_id = {s["id"]: s for s in self.event["settings"]}
@@ -475,6 +476,10 @@ class Management(unittest.TestCase):
         self.call("settings", "invalid_setting_value", 2, "--set", "doubleGoblins=yes")
         self.call("settings", "invalid_arguments", 2, "--set", "season")
         self.call("heroes", "invalid_arguments", 2, "--set", "season=2")
+        self.call("settings", "settings_saved", 0, "--set", "communityEvent=0")
+        stored = json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(stored["Values"]["communityEvent"], 0)
+        self.call("settings", "settings_saved", 0, "--set", "communityEvent=1")
         self.call("settings", "settings_saved", 0, "--set", "season=1")  # The default is not stored.
         stored = json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
         self.assertEqual(stored["Values"], {"doubleGoblins": 1})

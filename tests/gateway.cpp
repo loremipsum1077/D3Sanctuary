@@ -70,12 +70,15 @@ Table::Message decode(const Table& table, const std::string& framed) {
 int main() {
     {  // Seasons and events reach the game server only through the allow list.
         using namespace sanctuary::settings;
-        CHECK(environment({}).empty());
+        CHECK(environment({}) == "Perk.CommunityEventEnabled=1");
+        CHECK(environment({{"communityEvent", 0}}) == "Perk.CommunityEventEnabled=0");
         CHECK(environment({{"bonusExperience", 150}, {"season", 30}, {"darkening", -1}}) ==
-              "OnlineService.Season.Num=30 OnlineService.AnniversaryEvent.Status=-1 Perk.CommunityEventXP=1.50");
-        CHECK(environment({{"bonusGold", 5}}) == "Perk.CommunityEventGoldFind=0.05");
+              "OnlineService.Season.Num=30 OnlineService.AnniversaryEvent.Status=-1 "
+              "Perk.CommunityEventEnabled=1 Perk.CommunityEventXP=1.50");
+        CHECK(environment({{"bonusGold", 5}}) == "Perk.CommunityEventEnabled=1 Perk.CommunityEventGoldFind=0.05");
         CHECK(environment({{"allFollowers", 1}, {"experienceRate", 250}, {"legendaryDropRate", 10000}}) ==
-              "Sanctuary.ExperienceRate=2.50 Sanctuary.LegendaryDropRate=100.00 Sanctuary.AllFollowers=1");
+              "Perk.CommunityEventEnabled=1 Sanctuary.ExperienceRate=2.50 "
+              "Sanctuary.LegendaryDropRate=100.00 Sanctuary.AllFollowers=1");
         CHECK(parse_value(*find("experienceRate"), "0") == 0 && !parse_value(*find("itemDropRate"), "10001"));
         const Setting& season = *find("season");
         CHECK(parse_value(season, "30") == 30 && !parse_value(season, "0") && !parse_value(season, "100") &&
