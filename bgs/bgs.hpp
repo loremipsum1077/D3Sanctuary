@@ -476,7 +476,9 @@ inline std::vector<uint8_t> default_account_digest(uint32_t season = 0, bool cha
 // hardcore and Solo Self Found heroes are locked and an upgrade panel shows.
 // The ids are the game's own content license ids (OnlineService ContentLicenseId):
 // level 60 and 70 caps, Crusader, Acts I-IV, Adventure Mode and Act V, Necromancer.
-inline constexpr uint32_t kContentLicenses[] = {0, 1, 2, 3, 4, 20};
+// 13 adds two stash tabs. 12 and 21 allow three and two more to be bought with gold:
+// without them the client hides its button to buy a tab.
+inline constexpr uint32_t kContentLicenses[] = {0, 1, 2, 3, 4, 12, 13, 20, 21};
 inline std::vector<uint8_t> full_game_content_licenses() {
     ProtoWriter list;
     for (const uint32_t id : kContentLicenses) {

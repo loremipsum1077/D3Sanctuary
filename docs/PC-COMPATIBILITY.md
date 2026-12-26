@@ -219,7 +219,7 @@ For a hidden test window, note that the client ignores targets unless the real m
 
 Known gaps:
 
-- Crafting, moving items in the stash, areas past the Old Tristram Road and more than one player have not been tested.
+- Crafting, areas past the Old Tristram Road and more than one player have not been tested.
 - The server sends the console tip about evading. The PC client shows it with an empty button name.
 - Embedded hero, quest and crafting data is passed on unchanged. Its fields have not been compared.
 

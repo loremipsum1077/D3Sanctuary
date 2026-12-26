@@ -49,6 +49,10 @@ bool select_hero(const std::string& store, unsigned long long id);
 int join_party(const std::string& store, unsigned long long id, std::string& why);
 void leave_party(int slot);  // After its player has left the game.
 int party_count();
+// The weekly Challenge Rift cache: whether this player's account has not had week
+// `number`'s yet, and noting that it has. The next save writes it.
+bool challenge_reward_due(int index, uint32_t number);
+void challenge_reward_given(int index, uint32_t number);
 bool hero_is_hardcore();
 bool hero_is_seasonal();
 unsigned guest_hero_saves();  // How often the original save path stored the hero.

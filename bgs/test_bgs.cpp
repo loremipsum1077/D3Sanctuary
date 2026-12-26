@@ -74,7 +74,7 @@ int main() {
             CHECK(quantity == 1);
             ids.push_back(id);
         }
-        CHECK((ids == std::vector<uint64_t>{0, 1, 2, 3, 4, 20}));
+        CHECK((ids == std::vector<uint64_t>{0, 1, 2, 3, 4, 12, 13, 20, 21}));
     }
 
     // --- the game the client asks for: Adventure Mode on Torment I ---

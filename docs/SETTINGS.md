@@ -13,14 +13,14 @@ Only the settings in [src/play/settings.hpp](../src/play/settings.hpp) can be ch
 | Group | Settings |
 |---|---|
 | season | `season` (season number), `seasonState` (0 not started, 1 running, 2 ended) |
-| event | `darkening` (Darkening of Tristram: -1 by the calendar, 0 announced, 1 running; its portal is in the centre of the Old Ruins in Adventure Mode), `anniversaryBuff` (the anniversary experience and magic find buff), `communityEvent` (turns the buffs below on), `communityEventSeasonOnly` |
+| event | `darkening` (Darkening of Tristram: -1 by the calendar, 0 announced, 1 running; its portal is in the centre of the Old Ruins in Adventure Mode), `anniversaryBuff` (the anniversary experience and magic find buff), `communityEvent` (on unless you turn it off: nothing in the buff and theme groups works without it), `communityEventSeasonOnly` |
 | buff | `bonusExperience`, `bonusGold`, `bonusLegendary` (whole percents), `doubleGoblins`, `doubleBountyBags`, `doubleBloodShards`, `doubleRiftKeystones`, `royalGrandeur`, `legacyOfNightmares` |
-| rules | Server rules (below): `experienceRate`, `legendaryDropRate`, `itemDropRate` (whole percents, 100 is the game's own rate) |
+| rules | Server rules (below): `experienceRate`, `legendaryDropRate`, `itemDropRate` (whole percents, 100 is the game's own rate), `weeklyChallengeCache` |
 | followers | `allFollowers` (below) |
-| theme | Season themes: `triunesWill`, `pandemonium`, `kanaiPowers`, `trialsOfTempests`, `shadowClones`, `fourthCubeSlot`, `etherealItems`, `soulShards`, `swarmRifts`, `sanctifiedItems`, `darkAlchemy`, `paragonCap`, `nestedRifts` |
+| theme | Season themes: `triunesWill`, `pandemonium`, `kanaiPowers`, `trialsOfTempests`, `shadowClones`, `fourthCubeSlot`, `etherealItems`, `soulShards`, `swarmRifts`, `sanctifiedItems`, `darkAlchemy` (the Altar of Rites in New Tristram, in Adventure Mode), `paragonCap`, `nestedRifts` (Visions of Enmity) |
 
 ```sh
-d3sanctuary settings --data-dir DIR --set communityEvent=1 --set doubleGoblins=1 --set bonusExperience=100
+d3sanctuary settings --data-dir DIR --set doubleGoblins=1 --set bonusExperience=100
 d3sanctuary settings --data-dir DIR --reset all
 ```
 
@@ -46,6 +46,9 @@ nothing. They apply to everyone in the game, from the next time the game server 
   anything drops at all (an ordinary monster drops nothing about nine times in ten); the rate multiplies the chance
   of dropping, and then the chance of each item roll that is not already sure. It never goes below the game's own
   rate, so quest items still drop.
+- `weeklyChallengeCache` (on unless you turn it off): a level 70 hero who enters Adventure Mode finds the Challenge
+  Rift cache in the bag, once a week from Monday 00:00 UTC. Heroes that share a stash share the cache. With your own
+  [challenge files](#challenge-rifts) there is none, because the cache is then won by playing.
 - `allFollowers` (on or off): once your chosen follower is out, the other followers you have hired before come out
   beside it, one a second, each with its own gear, skills and level from your stable. Nothing in the save changes.
   The game's rules stay: followers only when you play alone, and not in Greater Rifts, boss fights, the Challenge

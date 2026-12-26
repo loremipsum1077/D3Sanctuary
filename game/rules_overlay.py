@@ -74,6 +74,27 @@ EDITS = (
     ("X/Common/ActorInventory.cpp",
      "BOOL bFailedDueToSlotOccupied = FALSE;\n",
      "BOOL bFailedDueToSlotOccupied = FALSE; SanctuaryRestoreSquares tSquares(tACDItem, tLocation.tInvLocation);\n"),
+    # The PC stash comes in whole tabs of 70 squares, and the PC game shows its button to buy one only
+    # then. The console starts with 20 squares and sells 20 more at a time.
+    ("X/Server/SHero.cpp",
+     "tACD.AttributesSetInt(ATTRIBUTE_SHARED_STASH_SLOTS, 20);",
+     "::SanctuaryStashSize(tACD);"),
+    ("X/Server/SHero.cpp",
+     "    AccountDefinition_RestoreAttributes(tACD, attributes);\n",
+     "    AccountDefinition_RestoreAttributes(tACD, attributes);\n"
+     "    ::SanctuaryStashSize(tACD);\n"),
+    ("X/Server/SHero.cpp",
+     "void HeroDefinitionRestoreAttributes(ActorCommonData & tACDPlayer, ",
+     "void SanctuaryStashSize(ActorCommonData &);\n"
+     "void HeroDefinitionRestoreAttributes(ActorCommonData & tACDPlayer, "),
+    ("X/Common/ActorInventory.cpp",
+     "int32 ACDInventoryGetStashUpgradeCost(ActorCommonData & tACDPlayer)\n{\n",
+     "int32 SanctuaryStashTabPrice(const ActorCommonData &);\n"
+     "int32 ACDInventoryGetStashUpgradeCost(ActorCommonData & tACDPlayer)\n{\n"
+     "    return SanctuaryStashTabPrice(tACDPlayer);\n"),
+    ("X/Common/ActorInventory.cpp",
+     "    tACDPlayer.AttributesSetInt(ATTRIBUTE_SHARED_STASH_SLOTS, nSlotCount);\n",
+     "    void SanctuaryStashTabBought(ActorCommonData &); SanctuaryStashTabBought(tACDPlayer);\n"),
     # Skills that the PC game starts in another way than the console data says. The server drops the
     # PC's request unless both agree. Compared in the powers of PC 2.8.0 and Switch 2.7.7.
     ("X/Common/Powers/PowersCommon.cpp",
@@ -92,6 +113,17 @@ EDITS = (
      "    case 79607:   // Wrath of the Berserker\n"
      "        return SECONDARY_ANIMATION_POWER;\n    }\n"
      "    return PowerGeneralTagGetInt(pdefPower, TAG_POWER_TEMPLATE);"),
+    # Three places are built from a scene that only the console has, so the PC game draws nothing there.
+    # The scene that it does have, with the same ground, stands in. Compared in both games' own files.
+    ("X/Common/Definitions/WorldDefinition.cpp",
+     "            tSceneChunk.tSceneSpec.tCachedValues.dwCachedValuesValid = 0;\n",
+     "            tSceneChunk.tSceneSpec.tCachedValues.dwCachedValuesValid = 0;\n"
+     "            if (tSceneChunk.snoname.snoGroup == SCENE_SNO)\n            {\n"
+     "                switch (tSceneChunk.snoname.snoHandle)\n                {\n"
+     "                case 303877: tSceneChunk.snoname.snoHandle = 31365; break;  // Stinging Winds, outside Caldeum\n"
+     "                case 304009: tSceneChunk.snoname.snoHandle = 83416; break;  // The Mass Grave\n"
+     "                case 318284: tSceneChunk.snoname.snoHandle = 61843; break;  // Belial's room\n"
+     "                }\n            }\n"),
     # The chosen follower, when several are out.
     ("X/Common/Player.cpp",
      "return PlayerGetFirstPet(idACDPlayer, PETTYPE_HIRELING, nPos);",
@@ -141,11 +173,17 @@ def wrap_followers(data, relative, anchor, owner):
     if block.count(call) != 1:
         raise ValueError(f"Review the follower block in {relative}")
     block = block.replace(call, "arSanctuaryFollowers[iSanctuaryFollower]")
-    wrapped = (f"{indent}{{ int SanctuaryFollowers(ACDID, ACDID *, int); ACDID arSanctuaryFollowers[8];\n"
-               f"{indent}const int nSanctuaryFollowers = SanctuaryFollowers({owner}, arSanctuaryFollowers, 8);\n"
+    wrapped = (f"{indent}{{ ACDID arSanctuaryFollowers[8];\n"
+               f"{indent}const int nSanctuaryFollowers = ::SanctuaryFollowers({owner}, arSanctuaryFollowers, 8);\n"
                f"{indent}for (int iSanctuaryFollower = 0; iSanctuaryFollower < nSanctuaryFollowers; ++iSanctuaryFollower)\n"
                f"{indent}{{\n{block}\n{indent}}} }}")
-    return data[:start] + wrapped + data[end + 1:]
+    data = data[:start] + wrapped + data[end + 1:]
+    # Declared at the top of the file: inside a namespace it would name another, missing function.
+    declaration = "int SanctuaryFollowers(ACDID, ACDID *, int);\n"
+    if declaration in data:
+        return data
+    line = data.index("\n", data.rindex("\n#include ", 0, start) + 1) + 1
+    return data[:line] + declaration + data[line:]
 
 
 def apply_rules(read, write):
