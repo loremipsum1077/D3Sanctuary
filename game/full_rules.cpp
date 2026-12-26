@@ -62,9 +62,7 @@ bool has_challenge_files() {
 // The weeks are those of bgs/challenge.hpp, so adding challenge files later fits in.
 void give_weekly_cache(const Player& player, const ActorCommonData& hero) {
     constexpr long long kFirstWeek = 1767571200, kWeek = 7 * 24 * 60 * 60;
-    if (!weekly_cache.Get() || challenge_loaded() || has_challenge_files() || !GameIsAdventureMode() ||
-        hero.AttributesGetInt(ATTRIBUTE_LEVEL) < 70)
-        return;
+    if (!weekly_cache.Get() || challenge_loaded() || has_challenge_files() || !GameIsAdventureMode()) return;
     const long long now = std::time(nullptr);
     if (now < kFirstWeek) return;
     const auto week = static_cast<uint32_t>((now - kFirstWeek) / kWeek + 1);
