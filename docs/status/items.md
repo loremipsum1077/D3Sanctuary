@@ -9,6 +9,9 @@
 - The Altar of Rites opens in New Tristram in Adventure Mode. No seal has been unlocked yet.
 - The weekly Challenge Rift cache (`weeklyChallengeCache`) arrives in the bag, opens and drops its rewards; see [settings](../SETTINGS.md#server-rules).
 - Server rules `experienceRate` (exactly 3x at 300%), `itemDropRate` (half of ordinary kills drop at 1000%, against about one in twenty) and `allFollowers` (all three out, dismissing and rejoining); see [settings](../SETTINGS.md#server-rules).
+- Jewelry at the Jeweler: an amulet was crafted from gems and gold. Plans for rings and amulets add their recipes there (tried with the Hellfire amulet), and ones used up by an earlier version come back when the hero loads.
+- Gems go into an item straight from the open stash.
+- Kadala's items and the legendaries Kanai's Cube picks when upgrading rares differ from session to session. The Cube was checked by running its roll on the server, not by using it in the game. Enchanting and reforging use the same change and have not been tried.
 
 ## Partly working
 
@@ -17,4 +20,5 @@
 
 ## Not working yet
 
-- Crafting has not been tested.
+- Crafting at the Blacksmith has not been tested.
+- The Jeweler and Blacksmith can charge less gold than the PC game shows. The console data has lower prices for many recipes.
