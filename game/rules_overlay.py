@@ -124,6 +124,62 @@ EDITS = (
      "                case 304009: tSceneChunk.snoname.snoHandle = 83416; break;  // The Mass Grave\n"
      "                case 318284: tSceneChunk.snoname.snoHandle = 61843; break;  // Belial's room\n"
      "                }\n            }\n"),
+    # The console rolls the Cube, Kadala, enchanting and reforging from seeds that its client keeps in
+    # the save, so that reloading changes nothing. No PC client keeps them: every session began with the
+    # same seeds, and so the same items. Rolls use the game's own random numbers, as on PC.
+    ("X/Server/SGame.h",
+     "        SGameGlobalsGet().rng.dwSeed = dwSeed;  // line 755\n"
+     "        SGameGlobalsGet().rng.dwCarry = dwCarry;  // line 756\n",
+     "        (void)dwSeed; (void)dwCarry;\n"),
+    ("X/Server/SGame.h",
+     "        SGameGlobalsGet().rng = m_tSavedRNG;  // line 772\n",
+     ""),
+    # The PC game can put a gem from the open stash into an item. The console allows it at the Jeweler only.
+    ("X/Server/Network/ClientValidation.cpp",
+     "eSlot == 15 && !CValidatePlayerNearCrafter(tPlayer, 1))",
+     "eSlot == 15 && !CValidatePlayerNearCrafter(tPlayer, 1) && !CValidatePlayerNearStash(tPlayer))"),
+    # On the console the Blacksmith forges rings and amulets, on PC the Jeweler. The PC game sends
+    # these recipes and plans at the Jeweler, where the console data has them refused or learned
+    # by the Blacksmith. Recipes are read through this one function, so the owner is set here.
+    ("X/Common/Definitions/GameBalanceDefinition.cpp",
+     "const void * GBLockR(const GBHandle & hGB, const GameBalanceDefinition *& pDef, const BOOL & bDisplayMissing) {\n",
+     "static BOOL sSanctuaryIsJewelryRecipe(GBID gbidRecipe) {\n"
+     "    static const LPCSTR arNames[] = {\n"
+     "        \"Jeweler_ShardRing_Red\", \"Jeweler_ShardRing_Green\", \"Jeweler_ShardRing_Yellow\",\n"
+     "        \"Jeweler_ShardRing_Purple\", \"T12_Legendary_Hellfire_Ring_x1\",\n"
+     "        \"T12_Legendary_Hellfire_Amulet_Str_x1\", \"T12_Legendary_Hellfire_Amulet_Dex_x1\",\n"
+     "        \"T12_Legendary_Hellfire_Amulet_Int_x1\" };\n"
+     "    for (int32 i = 0; i < (int32)(sizeof(arNames) / sizeof(arNames[0])); ++i)\n"
+     "        if (StringToGBID(arNames[i]) == gbidRecipe) return TRUE;\n"
+     "    for (int32 nTier = 1; nTier <= 12; ++nTier)\n"
+     "        if (StringToGBID(CRefString().Format(\"T%02d_Jeweler_Ring\", nTier)) == gbidRecipe ||\n"
+     "            StringToGBID(CRefString().Format(\"T%02d_Jeweler_Amulet\", nTier)) == gbidRecipe) return TRUE;\n"
+     "    return FALSE;\n}\n"
+     "const void * GBLockR(const GBHandle & hGB, const GameBalanceDefinition *& pDef, const BOOL & bDisplayMissing) {\n"),
+    ("X/Common/Definitions/GameBalanceDefinition.cpp",
+     "    void * pRetval = (uint8 *)sGetGBTablePointer(pDef) + sGetGBSize(hGB.eType) * tEntry.nIndex;\n"
+     "    return pRetval;\n",
+     "    void * pRetval = (uint8 *)sGetGBTablePointer(pDef) + sGetGBSize(hGB.eType) * tEntry.nIndex;\n"
+     "    if (hGB.eType == GB_RECIPES && bRetval) {\n"
+     "        RecipeEntry * ptRecipe = (RecipeEntry *)pRetval;\n"
+     "        if (ptRecipe->eCrafterType == 0 && sSanctuaryIsJewelryRecipe(hGB.gbid)) ptRecipe->eCrafterType = 1;\n"
+     "    }\n"
+     "    return pRetval;\n"),
+    # Jewelry plans learned before that change are in the Blacksmith's list: hand them to the Jeweler.
+    ("X/Common/Crafting/ItemCrafting.cpp",
+     "    tCrafterData[CRAFTER_TYPE_JEWEL_UPGRADE].nLevel = 1;\n",
+     "    tCrafterData[CRAFTER_TYPE_JEWEL_UPGRADE].nLevel = 1;\n"
+     "    {\n        CrafterData & tFrom = tCrafterData[0];\n        CrafterData & tTo = tCrafterData[1];\n"
+     "        int32 nKept = 0;\n"
+     "        for (int32 i = 0; i < tFrom.nNumRecipes; ++i)\n        {\n"
+     "            const GBID gbidRecipe = tFrom.gbidRecipes[i];\n"
+     "            ScopedRecipeEntryLockR pdefRecipeEntry(gbidRecipe);\n"
+     "            if (pdefRecipeEntry == NULL || pdefRecipeEntry->eCrafterType != 1)\n            {\n"
+     "                tFrom.gbidRecipes[nKept++] = gbidRecipe;\n                continue;\n            }\n"
+     "            int32 nAt = 0;\n"
+     "            while (nAt < tTo.nNumRecipes && tTo.gbidRecipes[nAt] != gbidRecipe) ++nAt;\n"
+     "            if (nAt == tTo.nNumRecipes && nAt < MAX_RECIPES_PER_CRAFTER) tTo.gbidRecipes[tTo.nNumRecipes++] = gbidRecipe;\n"
+     "        }\n        tFrom.nNumRecipes = nKept;\n    }\n"),
     # The chosen follower, when several are out.
     ("X/Common/Player.cpp",
      "return PlayerGetFirstPet(idACDPlayer, PETTYPE_HIRELING, nPos);",
