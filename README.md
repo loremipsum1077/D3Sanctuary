@@ -60,6 +60,10 @@ The playable server is the optional [full link](docs/HYBRID.md#full-link-and-fir
 
 Read the [implementation plan](docs/PLAN.md) and the [repository rules](AGENTS.md) before contributing. This repository contains no game files, game data or keys, and nothing generated from them.
 
+## Credits
+
+- [@letmeuseduckmail](https://github.com/letmeuseduckmail): extensive testing and bug reports
+
 ## License
 
 Licensed under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later), the same license as NSD3Recomp, so code can move between the two.

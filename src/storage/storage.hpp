@@ -275,7 +275,7 @@ struct Hero {
 // memory, for tests. Safe to share between threads.
 class Saves {
 public:
-    static constexpr size_t kHeroLimit = 10;  // Hero slots on the character screen.
+    static constexpr size_t kHeroLimit = 15;  // Hero slots on the character screen (kContentLicenses in bgs/bgs.hpp).
 
     explicit Saves(const fs::path& folder = {})
         : auth_(folder.empty() ? fs::path() : database_path(folder, "auth")),
@@ -373,6 +373,22 @@ public:
             "ON CONFLICT (account_id, hardcore, seasonal) DO UPDATE SET data = excluded.data, saved = excluded.saved");
         shared.bind(1, account_id).bind(2, hardcore).bind(3, seasonal).bind_blob(4, account).bind(5, stamp).run();
         transaction.commit();
+    }
+
+    // Something the client keeps on the server for an account, empty if none.
+    std::string client_setting(int64_t account, const std::string& kind) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Statement query(characters_.get(), "SELECT data FROM client_settings WHERE account_id = ? AND kind = ?");
+        query.bind(1, account).bind(2, kind);
+        return query.step() ? query.blob(0) : std::string();
+    }
+
+    void save_client_setting(int64_t account, const std::string& kind, const std::string& data) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Statement upsert(characters_.get(),
+            "INSERT INTO client_settings (account_id, kind, data, saved) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (account_id, kind) DO UPDATE SET data = excluded.data, saved = excluded.saved");
+        upsert.bind(1, account).bind(2, kind).bind_blob(3, data).bind(4, now()).run();
     }
 
     // One account's score on one board.

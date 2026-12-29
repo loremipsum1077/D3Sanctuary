@@ -72,6 +72,7 @@ inline bool send_all(Socket s, const uint8_t *data, size_t n) {
 struct Auth {
     sanctuary::storage::Accounts* accounts = nullptr;
     bgs::web::Tickets tickets;
+    bgs::web::Achievements achievements;
     bool required = false;
 };
 
@@ -121,7 +122,7 @@ inline void serve_web(Socket client, Auth& auth) {
                     return std::optional<int64_t>();
                 }
             };
-        reply = bgs::web::answer(method, path, body, login, &auth.tickets);
+        reply = bgs::web::answer(method, path, body, login, &auth.tickets, &auth.achievements);
     }
     send_all(client, reinterpret_cast<const uint8_t*>(reply.data()), reply.size());
 }
@@ -160,6 +161,7 @@ inline void serve(Socket client, bgs::HeroStore& heroes, bgs::Social& social, Po
         };
     }
     session.web_port = ports.web;
+    session.achievements = &auth.achievements;
     session.game_port = ports.game;
     session.host = sanctuary::address::format_ipv4(ports.host);
     session.log = [](const std::string &m) { std::printf("[bgs] %s\n", m.c_str()); };
@@ -265,6 +267,8 @@ inline int main_entry(int argc, char **argv) {
         store = std::make_unique<bgs::HeroStore>(saves_dir);
         accounts = std::make_unique<sanctuary::storage::Accounts>(saves_dir);
         auth->accounts = accounts.get();
+        if (!saves_dir.empty())
+            auth->achievements = bgs::web::Achievements::load(saves_dir / "generated" / "achievements.bin");
     } catch (const std::exception& error) {
         std::fprintf(stderr, "cannot open the saves: %s\n", error.what());
         return 1;

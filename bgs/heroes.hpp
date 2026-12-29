@@ -104,7 +104,7 @@ public:
             throw std::runtime_error("invalid hero request");
         for (unsigned char c : hero.name)
             if (c < 0x20 || c == 0x7f) throw std::runtime_error("invalid hero name");
-        // The database refuses a duplicate name and an eleventh hero.
+        // The database refuses a duplicate name and a hero past the limit.
         return static_cast<uint64_t>(saves_.create_hero(hero));
     }
 

@@ -118,9 +118,9 @@ static void heroes() {
         CHECK(first == 1);
         CHECK(throws([&] { saves.create_hero(hero(account, "Aldric")); }));
         CHECK(saves.create_hero(hero(account + 1, "Aldric")) == 2);  // Names are per account.
-        for (int i = 0; i < 9; ++i) saves.create_hero(hero(account, "Hero" + std::to_string(i)));
+        for (size_t i = 1; i < Saves::kHeroLimit; ++i) saves.create_hero(hero(account, "Hero" + std::to_string(i)));
         CHECK(saves.heroes(account).size() == Saves::kHeroLimit);
-        CHECK(throws([&] { saves.create_hero(hero(account, "Eleventh")); }));
+        CHECK(throws([&] { saves.create_hero(hero(account, "OneTooMany")); }));
         CHECK(saves.heroes(account)[0].name == "Aldric");
         CHECK(saves.heroes(account)[0].progress.empty());
         CHECK(!saves.heroes(account)[0].last_played);
@@ -143,6 +143,14 @@ static void heroes() {
         saves.save_progress(hardcore, progress(2), "HARDCORE");
         CHECK(saves.account_save(account + 1, true) == "HARDCORE");
         CHECK(saves.account_save(account, false) == "NORMAL2");
+        // The client's options are kept for each account and kind.
+        CHECK(saves.client_setting(account, "preferences").empty());
+        saves.save_client_setting(account, "preferences", std::string("a\0b", 3));
+        saves.save_client_setting(account, "tutorials", "t");
+        saves.save_client_setting(account, "preferences", std::string("c\0d", 3));
+        CHECK(saves.client_setting(account, "preferences") == std::string("c\0d", 3));
+        CHECK(saves.client_setting(account, "tutorials") == "t");
+        CHECK(saves.client_setting(account + 1, "preferences").empty());
         // Seasonal heroes keep their own account progress.
         Hero seasonal_hero = hero(account + 1, "Leah");
         seasonal_hero.seasonal = true;

@@ -10,6 +10,8 @@
 - The weekly Challenge Rift cache (`weeklyChallengeCache`) arrives in the bag, opens and drops its rewards; see [settings](../SETTINGS.md#server-rules).
 - Server rules `experienceRate` (exactly 3x at 300%), `itemDropRate` (half of ordinary kills drop at 1000%, against about one in twenty) and `allFollowers` (all three out, dismissing and rejoining); see [settings](../SETTINGS.md#server-rules).
 - Jewelry at the Jeweler: an amulet was crafted from gems and gold. Plans for rings and amulets add their recipes there (tried with the Hellfire amulet), and ones used up by an earlier version come back when the hero loads.
+- Nephalem Glory globes drop from elites, show and can be picked up.
+- Items that only the Switch has, such as its amiibo device, are removed from the bag and stash. The PC game cannot show them, so they blocked squares that looked empty.
 - Gems go into an item straight from the open stash.
 - Kadala's items and the legendaries Kanai's Cube picks when upgrading rares differ from session to session. The Cube was checked by running its roll on the server, not by using it in the game. Enchanting and reforging use the same change and have not been tried.
 

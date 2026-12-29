@@ -4,10 +4,14 @@
 // name filters and the status text table. It runs inside the login server on
 // --web-port.
 #include "../src/data_json.hpp"
+#include "../src/play/sha256.hpp"
 #include "../src/storage/password.hpp"
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -41,6 +45,22 @@ inline const std::string& rich_presence() {
         "5a706d43000000001c00000000000000789cb349b1b34955c84cb1553250b20bc849accccc4bb7d14fb5b3d14fb10300769d084b");
     return bytes;
 }
+
+// The achievement definitions from the player's own Switch data. The game server
+// writes them to generated/achievements.bin (src/play/play.hpp). The client keeps
+// its copy by hash, so the hash must be that of these bytes.
+struct Achievements {
+    std::string bytes, hash;
+
+    static Achievements load(const std::filesystem::path& file) {
+        Achievements out;
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return out;
+        out.bytes.assign(std::istreambuf_iterator<char>(in), {});
+        if (!out.bytes.empty()) out.hash = sanctuary::play::sha256_file(file);
+        return out;
+    }
+};
 
 inline std::string login_form() {
     return R"({"type": "LOGIN_FORM", "inputs": [)"
@@ -117,12 +137,15 @@ inline std::string response(int status, const std::string& body, const char* typ
 // The answer to one request. A login post's body is read only to check the
 // account; what was typed is never kept or logged.
 inline std::string answer(const std::string& method, const std::string& path, const std::string& body = {},
-                          const Login& login = {}, Tickets* tickets = nullptr) {
+                          const Login& login = {}, Tickets* tickets = nullptr,
+                          const Achievements* achievements = nullptr) {
     const char* json = "application/json;charset=utf-8";
     if (method == "GET" && path == "/resource/empty-wordfilters")
         return response(200, word_filters(), "application/octet-stream");
     if (method == "GET" && path == "/resource/rich-presence")
         return response(200, rich_presence(), "application/octet-stream");
+    if (method == "GET" && path == "/resource/achievements" && achievements && !achievements->bytes.empty())
+        return response(200, achievements->bytes, "application/octet-stream");
     if (method == "GET" && path == "/battlenet/login") return response(200, login_form(), json);
     if (method == "POST" && path == "/battlenet/login") {
         if (!login || !tickets)
