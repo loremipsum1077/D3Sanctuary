@@ -394,7 +394,7 @@ void save_players(SGameID game) {
         for (Player* player = PlayerGetFirstInGame(); player; player = PlayerGetNextInGame(player)) {
             if (!ACDTryToGet(player->idPlayerACD)) continue;
             SHero::PlayerSaveData data;
-            if (SHero::Save(*player, data, 0))
+            if (SHero::Save(*player, data, 1u << SHero::HSO_ENCODE_ITEM_DATA))
                 Console::Online::PartyUpdateCachedRemotePlayerAccountAndHero(
                     player->nPlayerIndex, player->uHeroId, data.tAccountDefinition, data.tHeroDefinition);
         }
@@ -530,6 +530,9 @@ bool boot(uint32 ticks) {
     if (!AppInitialize()) return fail("application initialization returned false");
     const std::string layouts = environment("D3_WRITE_LAYOUTS");
     if (!layouts.empty() && !write_layouts(layouts.c_str())) return fail("could not write the layouts");
+    const std::string achievements = environment("D3_WRITE_ACHIEVEMENTS");
+    if (!achievements.empty() && !write_achievements(achievements.c_str()))
+        std::puts("achievements: could not write the definitions");
     const std::string formats = environment("D3_WRITE_MESSAGES");
     if (!formats.empty() && !write_messages(formats.c_str())) return fail("could not write the message formats");
     const std::string list = environment("D3_EXPORT_LIST"), folder = environment("D3_EXPORT_FOLDER");

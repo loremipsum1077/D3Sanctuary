@@ -8,7 +8,7 @@
 
 ## Partly working
 
-- Objects that the PC game does not have are left out by the gateway with `--install`. Without it the client draws them as "BAD DATA" shapes.
+- Objects that the PC game does not have are left out by the gateway with `--install`. Without it the client draws them as "BAD DATA" shapes. Drops in the air lose such an object too. A small pink square in some blood pools is the PC game's own: its files lack one of that effect's particles.
 
 ## Not working yet
 

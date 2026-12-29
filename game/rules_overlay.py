@@ -56,6 +56,26 @@ EDITS = (
      "float flChance = flNaturalChance;",
      "float flChance = flNaturalChance; float SanctuaryRuleLegendaryChance(float); "
      "flChance = SanctuaryRuleLegendaryChance(flChance);"),
+    # The globe of Nephalem Glory that elites drop. The console's own has an actor that the
+    # PC game lacks, which it draws as "BAD DATA" shapes; its twin is in both games.
+    ("X/Server/Loot/Loot.cpp",
+     'StringToGBID("PowerGlobe_v2_x1")',
+     'StringToGBID("PowerGlobe_v2_x1_NoFlippy")'),
+    # Achievements: a network server leaves them to Battle.net. This one has to load the
+    # player's progress on joining, save it with the account and write pending changes.
+    *((unit, "!GameIsBattleNetServer() && " + interface, interface) for unit, interface in (
+        ("X/Server/SGame.cpp", "tSGameGlobals.ptAchievementsInterface"),
+        ("X/Server/SPlayer.cpp", "tSGameGlobals.ptAchievementsInterface"),
+        ("X/Server/SHero.cpp", "SGameGlobalsGet().ptAchievementsInterface"))),
+    # The achievements a hero's account has. The console server has no answer, because the
+    # console reads them from its own save; the PC client asks the server.
+    ("X/Server/Network/ServerMessageReceive.cpp",
+     "!tSGameGlobals.ptAchievementsInterface->GetSnapshot(tSnapshotRequest.game_account_id(), *tResult.mutable_snapshot())",
+     "!SanctuaryAchievements(tPlayerFrom, *tResult.mutable_snapshot())"),
+    ("X/Server/Network/ServerMessageReceive.cpp",
+     "            D3::GameMessage::AchievementsGetSnapshot tSnapshotRequest;",
+     "            BOOL SanctuaryAchievements(const Player&, D3::Achievements::Snapshot&); "
+     "D3::GameMessage::AchievementsGetSnapshot tSnapshotRequest;"),
     # Once per game update.
     ("X/Server/SGame.cpp",
      "\n        LuaScriptUpdate();\n",

@@ -419,7 +419,7 @@ private:
         const auto stamp_file = tables_ / "tables.stamp";
         const auto server_size = fs::file_size(config_.game_server);
         const auto server_time = static_cast<long long>(fs::last_write_time(config_.game_server).time_since_epoch().count());
-        const std::string stamp = client_hash_ + " " + std::to_string(static_cast<unsigned long long>(server_size)) + " " + std::to_string(server_time);
+        const std::string stamp = "achievements " + client_hash_ + " " + std::to_string(static_cast<unsigned long long>(server_size)) + " " + std::to_string(server_time);
         const auto actors = tables_ / "pc-actors.txt";
         if (fs::is_regular_file(console) && fs::is_regular_file(pc) && fs::is_regular_file(actors) &&
             read_text(stamp_file) == stamp)
@@ -431,7 +431,7 @@ private:
         Job job;
         {
             Child writer({{config_.game_server, config_.game_data}, config_.game_server.parent_path(),
-                          {{"D3_WRITE_MESSAGES", utf8(console)}}, logs_ / "tables-console.log"},
+                          {{"D3_WRITE_MESSAGES", utf8(console)}, {"D3_WRITE_ACHIEVEMENTS", utf8(tables_ / "achievements.bin")}}, logs_ / "tables-console.log"},
                          job);
             wait_out(writer, 900s, "tables");
         }

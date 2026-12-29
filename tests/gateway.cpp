@@ -44,10 +44,11 @@ std::string table_text(int limit, int players, const std::vector<std::string>& s
         "type\t9\tAttributeSetValueMessage\t1", header, number_field(), "field\t7\t1\t0\t0\t0\t1\t-1\t0\t0", end,
         "type\t10\tGameAccountHandle\t1", number_field(), number_field(), end, "type\t11\tNewPlayerMessage\t1", header,
         number_field(), number_field(), "field\t10\t1\t0\t0\t0\t1\t-1\t0\t0", end, "type\t12\tActorMessage\t1", header,
-        number_field(), number_field(), end};
+        number_field(), number_field(), end, "type\t13\tFlippyMessage\t1", header, number_field(), number_field(),
+        number_field(), end};
     parts.insert(parts.end(), rest.begin(), rest.end());
     for (const auto& [n, t] : std::vector<std::pair<int, int>>{{16, 4}, {18, 4}, {20, 5}, {30, 6}, {46, 11}, {63, 12},
-                                                               {64, 12}, {80, 9}, {436, 6}})
+                                                               {64, 12}, {80, 9}, {149, 13}, {436, 6}})
         parts.push_back("message\t" + std::to_string(n) + "\t" + std::to_string(t));
     std::string text;
     for (const auto& part : parts) text += part + "\n";
@@ -193,6 +194,17 @@ int main() {
         CHECK(sent(80, {n(8), attribute}, four) == 0);
         CHECK(sent(64, {n(8), n(0)}) == 0);
         CHECK(sent(63, {n(8), n(100)}) == 1);
+        // A number the server gives to an actor the PC has, without a leave message first.
+        CHECK(sent(63, {n(9), n(200)}) == 0);
+        CHECK(sent(63, {n(9), n(100)}) == 1);
+        CHECK(sent(80, {n(9), attribute}, four) == 1);
+        // A drop in the air keeps its trail and loses an actor the PC lacks.
+        auto drop = [&](int64_t actor) {
+            const auto out = session.from_server(frame(console, 149, list({header(149, true), n(7), n(50), n(actor)})).substr(4));
+            return static_cast<int32_t>(decode(pc, out.at(0)).value[3].integer());
+        };
+        CHECK(drop(100) == 100);
+        CHECK(drop(200) == -1);
     }
     {  // Damaged input.
         bool thrown = false;

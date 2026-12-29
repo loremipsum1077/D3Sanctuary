@@ -6,21 +6,29 @@
 // the server prints and checks them the same way. The game code reads them
 // through the small changes in game/rules_overlay.py, which call the functions
 // below. With every rule at its default the game behaves exactly as before.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <iterator>
+#include <vector>
 #include "full_challenge.hpp"
 #include "full_guest.hpp"
+#include "X/Common/Achievements/Console/ConsoleAchievements.h"
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/ActorInventory.h"
+#include "X/Common/CosmeticItems.h"
 #include "X/Common/GameCommonData.h"
 #include "X/Common/GameTemplate.h"
 #include "X/Common/Hireling.h"
 #include "X/Common/HirelingSwig.h"
 #include "X/Common/Player.h"
 #include "X/Common/Powers/PowerAPISwig.h"
+#include "X/Common/Protobuf/Account.pb.h"
 #include "X/Server/LuaScript/ScriptUtil.h"
+#include "X/Server/SCosmeticItems.h"
+#include "X/Server/SGame.h"
 #include "X/Sigma/DataStructures/XVar.h"
 
 // From the original server units.
@@ -173,6 +181,78 @@ ACDID SanctuaryFollowerOfClass(ACDID player, int wanted) {
     return all_followers.Get() ? out_of_class(player, static_cast<HirelingClass>(wanted)) : ACDID_INVALID;
 }
 
+// The achievements and progress the server keeps for a player's account.
+BOOL SanctuaryAchievements(const Player& player, D3::Achievements::Snapshot& out) {
+    auto* achievements = static_cast<Console::ServerAchievementsInterface*>(SGameGlobalsGet().ptAchievementsInterface);
+    D3::Account::SavedDefinition saved;
+    if (!achievements || !achievements->PopulateAccountAchievementSnapshot(player.tAccount.tHandle, saved)) return FALSE;
+    out = saved.console_data().achievement_snapshot();
+    return TRUE;
+}
+
+// Items that only the console game has. The PC game cannot show them, so they
+// block a square of the stash or bag that looks empty, and dropping something
+// there swaps the unseen item into the hero's bag. The console puts its amiibo
+// device in every new stash; the gifts are for sending to console friends.
+static void remove_console_items(ActorCommonData& hero) {
+    static const GBID kItems[] = {StringToGBID("AmiiboPortalDevice"), StringToGBID("ConsoleFriendGift"),
+                                  StringToGBID("ConsoleAvengerGift")};
+    for (const auto slot : {SLOT_PLAYER_BACKPACK, SLOT_PLAYER_SHARED_STASH}) {
+        std::vector<ACDID> found;
+        ACDInventoryIterateItems(hero, static_cast<InventorySlotType>(slot), 0, [](ACDID item, InventorySlotType, void* out) {
+            const ActorCommonData* data = ACDTryToGet(item);
+            if (data && std::find(std::begin(kItems), std::end(kItems), data->hGB.gbid) != std::end(kItems))
+                static_cast<std::vector<ACDID>*>(out)->push_back(item);
+        }, &found);
+        for (const ACDID item : found)
+            if (ActorCommonData* data = ACDTryToGet(item)) {
+                std::printf("rules: removed a console-only item from slot %d\n", static_cast<int>(slot));
+                SACDInventoryDeleteItem(*data, 1, TRUE, FALSE);
+            }
+    }
+}
+
+// Wings, pets, pennants and portrait frames that Blizzard gave away outside the
+// game (other games, Collector's Editions, BlizzCon, pre-orders, one-time
+// events) or in Seasons 3 and 4 only. Nothing in the game awards them any more,
+// so every hero gets them. All others stay to be earned: the rewards of the
+// later seasons come round again every twelve seasons. A name the data does not
+// have is skipped.
+static void give_retired_cosmetics(const Player& player, ACDID hero) {
+    static const LPCSTR kWingsFramesPennants[] = {
+        "Cosmetic_Wings_Red", "Cosmetic_Wings_Blue", "Cosmetic_Wings_Imperius", "Cosmetic_Wings_Bug",
+        "Cosmetic_Wings_Illidan", "Cosmetic_Wings_Mercy", "P6_Cosmetic_Wings_twitch", "P6_Cosmetic_Wings_Necro",
+        "P6_Cosmetic_Wings_GhostKerrigan", "P7_Cosmetic_Wings_Promo", "p67_Cosmetic_Wings_Lilith",
+        "p7_Cosmetic_Wings_Baal", "p8_Cosmetic_Wings_Wanderer", "p81_Cosmetic_Wings_Mephisto",
+        "p73_Cosmetic_Wings_Countess", "p75_Cosmetic_Wings_Inarius",
+        "Cosmetic_Portrait_Frame_14", "Cosmetic_Portrait_Frame_15", "Cosmetic_Portrait_Frame_Bcon_2015",
+        "Cosmetic_Portrait_Frame_S4_T0", "Cosmetic_Portrait_Frame_S4_T1", "Cosmetic_Portrait_Frame_S4_T2",
+        "Cosmetic_Portrait_Frame_S4_T3", "Cosmetic_Portrait_Frame_S4_T4", "Cosmetic_Portrait_Frame_S4_T5",
+        "Cosmetic_PortraitFrame_Overwatch", "Cosmetic_PortraitFrame_Twitch", "Cosmetic_PortraitFrame_Necro",
+        "Cosmetic_PortraitFrame_BFA", "Cosmetic_PortraitFrame_Triforce", "Cosmetic_PortraitFrame_Wanderer",
+        "Cosmetic_WoD_Flag", "cos_pennant_p2_Anniversary", "cos_pennant_p2_Heroes", "cos_pennant_bcon_2015",
+        "cos_pennant_p6_necro"};
+    static const LPCSTR kPets[] = {
+        "Cosmetic_Pet_FallenHound_Skeletal", "Cosmetic_Pet_fallenHound_02", "Cosmetic_Pet_ProtossProbe",
+        "Cosmetic_Pet_TaldarimProbe", "Cosmetic_Pet_Murkgoblin_01", "Cosmetic_Pet_Murkromancer",
+        "Cosmetic_Pet_Diablo", "Cosmetic_Pet_Bloodling", "Cosmetic_Pet_Battlecruiser", "Cosmetic_Pet_Azmodan",
+        "Cosmetic_Pet_Chicken", "Cosmetic_Pet_MalGanis", "Cosmetic_Pet_Wanderer", "Cosmetic_Pet_Mephisto",
+        "Cosmetic_Pet_BloodRose", "Cosmetic_Pet_MurlocInarius"};
+    static ACDID done[8] = {ACDID_INVALID, ACDID_INVALID, ACDID_INVALID, ACDID_INVALID,
+                            ACDID_INVALID, ACDID_INVALID, ACDID_INVALID, ACDID_INVALID};
+    const auto index = static_cast<size_t>(player.nPlayerIndex);
+    if (index >= std::size(done) || done[index] == hero) return;
+    done[index] = hero;
+    int given = 0;
+    for (const LPCSTR name : kWingsFramesPennants) {
+        const GBID item = StringToGBID(name);
+        given += SCosmeticItems_LearnCosmeticItem(hero, item, CosmeticItems_GetCosmeticItemTypeFromGBID(item), false);
+    }
+    for (const LPCSTR name : kPets) given += SCosmeticItems_LearnPet(hero, StringToGBID(name), false);
+    if (given) std::printf("rules: gave %d cosmetics that can no longer be earned\n", given);
+    std::fflush(stdout);
+}
+
 // Once a second, from the game update: brings the hero's other followers out
 // beside the chosen one, one at a time, or sends them back when the rule is off.
 // The game's rules stay: followers only alone, not in a Greater Rift, a boss
@@ -185,6 +265,8 @@ void SanctuaryRulesUpdate() {
         const ACDID id = player->idPlayerACD;
         ActorCommonData* hero = ACDTryToGet(id);
         if (!hero) continue;
+        remove_console_items(*hero);
+        give_retired_cosmetics(*player, id);
         give_weekly_cache(*player, *hero);
         const HirelingClass chosen = player->tHirelingStable.eActiveHireling;
         ACDID followers[kMaxFollowers];

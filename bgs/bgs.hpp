@@ -478,7 +478,7 @@ inline std::vector<uint8_t> default_account_digest(uint32_t season = 0, bool cha
 // level 60 and 70 caps, Crusader, Acts I-IV, Adventure Mode and Act V, Necromancer.
 // 13 adds two stash tabs. 12 and 21 allow three and two more to be bought with gold:
 // without them the client hides its button to buy a tab.
-inline constexpr uint32_t kContentLicenses[] = {0, 1, 2, 3, 4, 12, 13, 20, 21};
+inline constexpr uint32_t kContentLicenses[] = {0, 1, 2, 3, 4, 7, 8, 9, 12, 13, 20, 21};
 inline std::vector<uint8_t> full_game_content_licenses() {
     ProtoWriter list;
     for (const uint32_t id : kContentLicenses) {
@@ -499,25 +499,32 @@ inline std::vector<uint8_t> full_game_content_licenses() {
 // InitialLoginDataResponse { error_code(1)=0; service_id(2)=1; login_data(3)=InitialLoginData }
 // InitialLoginData { game_account_settings(1); hero_digests(2); account_digest(3); ... }
 // We send an empty hero list (new account -> empty character screen).
+struct KeptSettings {
+    std::vector<uint8_t> account, tutorials;  // As the client sent them, empty when it never did.
+};
+
 inline std::vector<uint8_t> build_initial_login_notification(const EntityId &account_id,
                                                              const EntityId &game_account_id,
                                                              uint32_t service_id,
                                                              const std::vector<uint8_t>& hero_digests = {},
                                                              uint32_t season = 0,
                                                              const std::string& synced_vars = {},
-                                                             bool challenge_unlocked = false) {
+                                                             bool challenge_unlocked = false,
+                                                             const KeptSettings& kept = {},
+                                                             const std::vector<uint8_t>& achievements = {}) {
     // InitialLoginData has seven REQUIRED fields (proto2); if any is missing the
     // client's parser rejects the whole message and silently stays on the dialog.
     // Empty sub-messages satisfy the ones whose own fields are all optional/repeated.
     ProtoWriter login_data;
-    login_data.message_field(1, std::vector<uint8_t>{});   // game_account_settings (all optional)
+    login_data.message_field(1, kept.account);             // game_account_settings (all optional)
     login_data.message_field(2, hero_digests); // HeroDigestListResponse
     login_data.message_field(3, default_account_digest(season, challenge_unlocked)); // account_digest (has required fields)
     login_data.message_field(4, std::vector<uint8_t>{});   // guilds (empty GuildInfoList)
     login_data.message_field(5, std::vector<uint8_t>{});   // guild_invites (empty InviteInfoList)
-    login_data.bytes_field(6, std::vector<uint8_t>{});     // seen_tutorials (empty)
+    login_data.bytes_field(6, kept.tutorials);             // seen_tutorials
     login_data.string_field(7, "Default");                 // matchmaking_pool
     login_data.message_field(10, full_game_content_licenses()); // content_licenses
+    if (!achievements.empty()) login_data.message_field(15, achievements);  // achievements_content_handle
     // synced_vars: game settings the client takes from the server, "Name=value"
     // pairs separated by spaces, such as the season number and state.
     if (!synced_vars.empty()) login_data.string_field(18, synced_vars);

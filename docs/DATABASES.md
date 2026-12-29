@@ -31,6 +31,8 @@ reads the player's own copy instead.
 - `account_saves`: the saved account definition for an account, separately for normal (`hardcore = 0`)
   and hardcore heroes, and for seasonal (`seasonal = 1`) and non-seasonal ones. The game server writes it in the same transaction as the hero, so a crash can
   never keep one without the other.
+- `client_settings`: what the PC client asks the login server to keep for an account, as the client sent it:
+  menu state (`account`), options and key bindings (`preferences`) and tutorials already shown (`tutorials`).
 - `updates`: which SQL files have run, below.
 
 Several processes share the files. They open them in WAL mode with a busy timeout, and every write is

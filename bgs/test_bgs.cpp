@@ -74,7 +74,7 @@ int main() {
             CHECK(quantity == 1);
             ids.push_back(id);
         }
-        CHECK((ids == std::vector<uint64_t>{0, 1, 2, 3, 4, 12, 13, 20, 21}));
+        CHECK((ids == std::vector<uint64_t>{0, 1, 2, 3, 4, 7, 8, 9, 12, 13, 20, 21}));
     }
 
     // --- the game the client asks for: Adventure Mode on Torment I ---
@@ -982,6 +982,27 @@ int main() {
         CHECK(bad.find("INVALID_ACCOUNT_OR_CREDENTIALS") != std::string::npos && bad.find("DONE") == std::string::npos);
         CHECK(post("not json").find("DONE") == std::string::npos);
         CHECK(bad.find("nope") == std::string::npos);
+
+        // The achievement definitions, only when the data folder has them.
+        web::Achievements none, some;
+        some.bytes = "definitions";
+        auto fetch = [&](const web::Achievements* from) {
+            return web::answer("GET", "/resource/achievements", {}, {}, nullptr, from);
+        };
+        CHECK(fetch(nullptr).find(" 404 ") != std::string::npos && fetch(&none).find(" 404 ") != std::string::npos);
+        CHECK(fetch(&some).find("definitions") != std::string::npos);
+
+        // Kept settings and the achievements handle go into the login data.
+        const EntityId id;
+        auto login_data = [&](const KeptSettings& kept, const std::vector<uint8_t>& handle) {
+            const auto out = build_initial_login_notification(id, id, 1, {}, 0, {}, false, kept, handle);
+            return std::string(out.begin(), out.end());
+        };
+        const KeptSettings kept{{0x0a, 3, 'a', 'c', 'c'}, {'t', 'u', 't'}};
+        CHECK(login_data({}, {}).find("tut") == std::string::npos);
+        const auto full = login_data(kept, {0x0a, 4, 'h', 'a', 's', 'h'});
+        CHECK(full.find("acc") != std::string::npos && full.find("tut") != std::string::npos &&
+              full.find("hash") != std::string::npos);
 
         // The connection redeems the ticket once and plays that account.
         auto verify = [&](const std::string& value) {

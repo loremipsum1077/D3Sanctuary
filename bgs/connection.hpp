@@ -9,6 +9,7 @@
 // is logged (service hash + method) so a capture reveals what to implement next.
 #pragma once
 #include "bgs.hpp"
+#include "web.hpp"
 #include "heroes.hpp"
 #include "leaderboard.hpp"
 #include "social.hpp"
@@ -64,6 +65,8 @@ public:
     // The account's name, for the battle tag the client shows.
     std::function<std::string(int64_t)> account_name;
     uint16_t game_port = 6665;
+    // The achievement definitions the web page serves, if the data folder has them.
+    const web::Achievements* achievements = nullptr;
     // The address the client reaches the web page and the gateway at: this
     // computer, or its address on a private network when friends join.
     std::string host = "127.0.0.1";
@@ -425,6 +428,10 @@ private:
         if (req.msg_id == leaderboard::kList) d3_reply = leaderboard::list(heroes_->saves(), req.payload, account());
         if (req.msg_id == leaderboard::kFetchScores) d3_reply = leaderboard::fetch_scores(heroes_->saves(), req.payload);
         if (req.msg_id == kSelectHero) select_hero(req.payload);
+        if (req.msg_id == kGetAccountPrefs) d3_reply = kept_setting("preferences");
+        if (req.msg_id == kSetAccountSettings) keep_setting("account", req.payload);
+        if (req.msg_id == kSetAccountPrefs) keep_setting("preferences", req.payload);
+        if (req.msg_id == kTutorialFlags) keep_setting("tutorials", req.payload);
         if (req.msg_id == 6) {
             initial_login_requested_ = true;
             d3_reply = initial_login_queued_response(kInitialLoginServiceId);
@@ -518,6 +525,18 @@ private:
         return ws::encode(ws::Binary, build_response(msg.header, handle.take(), 0));
     }
 
+    // Where the client gets the achievement definitions: D3.OnlineService.ContentHandle
+    // { hash = 1; usage = 2; region = 3; proto_url = 4 }. Empty without the file.
+    std::vector<uint8_t> achievements_handle() const {
+        if (!achievements || achievements->bytes.empty()) return {};
+        ProtoWriter handle;
+        handle.string_field(1, achievements->hash);
+        handle.string_field(2, "achu");
+        handle.string_field(3, "US");
+        handle.string_field(4, web_url("/resource/achievements"));
+        return handle.take();
+    }
+
     // Builds the OnNotificationReceived(InitialLoginData) push frame.
     std::vector<uint8_t> build_initial_login_push() {
         log("  -> OnNotificationReceived(InitialLoginData)");
@@ -531,7 +550,9 @@ private:
                                                                        heroes_->digest_list(account()),
                                                                        heroes_->season(),
                                                                        heroes_->synced_vars(),
-                                                                       heroes_->challenge().has_value())));
+                                                                       heroes_->challenge().has_value(),
+                                                                       {kept_setting("account"), kept_setting("tutorials")},
+                                                                       achievements_handle())));
         server_token_ += 2;
         return notif;
     }
@@ -826,6 +847,34 @@ private:
     // picked. Its class, level, sex and name go into the game account's presence
     // (D3 group 3), which party members read for their portraits and levels.
     static constexpr int64_t kSelectHero = 3;
+    // SetGameAccountSettings, GetAccountPrefs, SetAccountPrefs and TutorialFlags: menu state,
+    // options with the key bindings, and the tutorials already shown.
+    static constexpr int64_t kSetAccountSettings = 8, kGetAccountPrefs = 16, kSetAccountPrefs = 17, kTutorialFlags = 18;
+
+    // Each of these requests holds one required field, number 1: the data to give back later.
+    void keep_setting(const char* kind, const std::vector<uint8_t>& payload) {
+        try {
+            ProtoReader in(payload.data(), payload.size());
+            WireType type;
+            if (in.done() || in.tag(type) != 1 || type != WireType::Bytes) return;
+            const auto data = in.bytes();
+            if (data.size() > 65536) return;
+            heroes_->saves().save_client_setting(account(), kind, std::string(data.begin(), data.end()));
+            log(std::string("  -> kept the client's ") + kind);
+        } catch (const std::exception& error) {
+            log(std::string("  -> could not keep the client's ") + kind + ": " + error.what());
+        }
+    }
+
+    std::vector<uint8_t> kept_setting(const char* kind) {
+        try {
+            const auto data = heroes_->saves().client_setting(account(), kind);
+            return {data.begin(), data.end()};
+        } catch (const std::exception& error) {
+            log(std::string("  -> could not read the client's ") + kind + ": " + error.what());
+            return {};
+        }
+    }
     static constexpr uint32_t kHeroFlagsUnknown = 0x40 | 0x80000 | 0x2000000;
     void select_hero(const std::vector<uint8_t> &payload) {
         uint64_t id = 0;

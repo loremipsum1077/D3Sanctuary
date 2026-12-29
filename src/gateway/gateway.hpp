@@ -25,7 +25,8 @@ constexpr uint32_t kLimit = 1u << 20;
 constexpr int64_t kBounded = 1 << 4, kVariableCount = 1 << 3, kFloat16 = 1 << 7;
 constexpr int kJoinPc = 16, kJoinConsole = 18, kVersions = 20, kEstablished = 41, kNewPlayer = 46;
 constexpr int kRiftPostScore = 527;
-constexpr int kPreloadActor = 5, kEnterActor = 63, kLeaveActor = 64;
+constexpr int kGetAchievements = 451, kAchievements = 452;
+constexpr int kPreloadActor = 5, kEnterActor = 63, kLeaveActor = 64, kFlippy = 149;
 constexpr int64_t kLoginAccount = 1;  // The first account, when the saves are not known.
 
 // Console numbers of messages that only the console client handles, such as
@@ -715,6 +716,7 @@ public:
             note("client", pc_, number);
             const int other = from_pc(number);
             if (!join_ || !console_.messages.count(other)) continue;
+            if (other == kGetAchievements) rename_owner(found->extra.bytes, up_.accounts);
             packets.out.push_back(frame(console_, other, up_.message(number, other, value), found->extra));
         }
         return packets;
@@ -748,7 +750,12 @@ public:
                     }
                 }
                 auto moved = down_.message(number, other, value);
+                // A drop flying through the air: without its actor only the trail shows.
+                if (number == kFlippy && actors_ && moved.list.size() > 3 && moved[3].is_int() &&
+                    !actors_->count(moved[3].number))
+                    moved[3] = Value::of(int64_t{-1});
                 if (number == kEstablished && join_) moved[3] = Value::of(join_->core);
+                if (number == kAchievements) rename_owner(found->extra.bytes, down_.accounts);
                 out.push_back(frame(pc_, other, moved, found->extra));
             } catch (const FormatError& error) {
                 log_("server message " + std::to_string(number) + " dropped: " + error.what());
@@ -768,15 +775,32 @@ private:
         int64_t protocol, core, hero;
     };
 
+    // Both achievement messages start with the player's GameAccountHandle: field 1,
+    // whose own field 1 is the account number (fixed32). The sides number accounts
+    // differently, as in the new player message.
+    static void rename_owner(std::string& blob, const std::map<int64_t, int64_t>& accounts) {
+        if (blob.size() < 7 || blob[0] != 0x0a || blob[2] != 0x0d) return;
+        uint32_t account = 0;
+        for (int i = 0; i < 4; ++i) account |= static_cast<uint32_t>(static_cast<uint8_t>(blob[3 + static_cast<size_t>(i)])) << (8 * i);
+        const auto other = accounts.find(account);
+        if (other == accounts.end()) return;
+        for (int i = 0; i < 4; ++i)
+            blob[3 + static_cast<size_t>(i)] = static_cast<char>(static_cast<uint64_t>(other->second) >> (8 * i));
+    }
+
     // Is this message about an actor that the PC game does not have?
     bool hides(int number, const Value& value) {
         if (value.kind != Value::Kind::list || value.list.size() < 2 || !value.list[1].is_int()) return false;
         const auto actor = value.list[1].number;
         if (actors_ && (number == kPreloadActor || number == kEnterActor) && value.list.size() > 2 &&
-            value.list[2].is_int() && !actors_->count(value.list[2].number)) {
-            if (lacking_.insert(value.list[2].number).second)
-                log_("hidden: actor " + std::to_string(value.list[2].number) + " is not in the PC game");
-            hidden_.insert(actor);
+            value.list[2].is_int()) {
+            if (actors_->count(value.list[2].number)) {
+                hidden_.erase(actor);  // The server gave the number of a hidden actor to one the PC game has.
+            } else {
+                if (lacking_.insert(value.list[2].number).second)
+                    log_("hidden: actor " + std::to_string(value.list[2].number) + " is not in the PC game");
+                hidden_.insert(actor);
+            }
         }
         const bool found = hidden_.count(actor) != 0;
         if (number == kLeaveActor) hidden_.erase(actor);
